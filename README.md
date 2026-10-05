@@ -1,6 +1,6 @@
 ![AutoFloods](autofloods_logo.png)
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22258069.svg)](https://doi.org/10.5281/zenodo.22258069)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22258068.svg)](https://doi.org/10.5281/zenodo.22258068)
 [![Documentation Status](https://readthedocs.org/projects/autofloods/badge/?version=latest)](https://autofloods.readthedocs.io/en/latest/?badge=latest)
 [![PyPI](https://img.shields.io/pypi/v/autofloods.svg)](https://pypi.org/project/autofloods/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
