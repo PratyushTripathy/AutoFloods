@@ -37,9 +37,9 @@ class TestMapAnomalyCells:
     """
     Classification encoding per the docstring:
       0 = no flood
-      1 = VH only
+      1 = both bands agree (the flood class)
       2 = VV only
-      3 = both bands agree (high-confidence class)
+      3 = VH only
 
     floods_vv = 1 when (vv_ds - vv_mean) / vv_std < vv_thd
     floods_vh = 1 when (vh_ds - vh_mean) / vh_std < vh_thd
@@ -73,8 +73,8 @@ class TestMapAnomalyCells:
     def test_classification_matches_expected_encoding(self):
         pre, post = self._build()
         result = mapfloods.map_anomaly_cells(pre, post, vv_thd=-2, vh_thd=-2)
-        # cell order: [no flood, vh only, vv only, both]
-        np.testing.assert_array_equal(result.values.astype(int), [0, 1, 2, 3])
+        # cell order: [no flood, vh only, vv only, both] -> codes 0, 3, 2, 1
+        np.testing.assert_array_equal(result.values.astype(int), [0, 3, 2, 1])
 
     def test_threshold_boundary_is_exclusive_at_equal_value(self):
         # anomaly exactly equal to threshold should NOT flag as flooded
@@ -85,20 +85,20 @@ class TestMapAnomalyCells:
         result = mapfloods.map_anomaly_cells(pre, post2, vv_thd=-2, vh_thd=-2)
         assert int(result.values[0]) == 0
 
-    def test_only_vh_flag_gives_class_one(self):
+    def test_only_vh_flag_gives_class_three(self):
         pre, post = self._build()
         result = mapfloods.map_anomaly_cells(pre, post, vv_thd=-2, vh_thd=-2)
-        assert int(result.values[1]) == 1
+        assert int(result.values[1]) == 3
 
     def test_only_vv_flag_gives_class_two(self):
         pre, post = self._build()
         result = mapfloods.map_anomaly_cells(pre, post, vv_thd=-2, vh_thd=-2)
         assert int(result.values[2]) == 2
 
-    def test_both_flags_give_class_three(self):
+    def test_both_flags_give_class_one(self):
         pre, post = self._build()
         result = mapfloods.map_anomaly_cells(pre, post, vv_thd=-2, vh_thd=-2)
-        assert int(result.values[3]) == 3
+        assert int(result.values[3]) == 1
 
 
 class TestFloodImages:

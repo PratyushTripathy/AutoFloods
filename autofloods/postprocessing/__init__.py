@@ -9,6 +9,7 @@ import numpy as np
 import xarray as xr
 from skimage.filters import rank
 from skimage.morphology import footprint_rectangle
+from autofloods.detectors.base import CLASS_BOTH
 
 # define a function to polygonize the flood raster
 def polygonize_flood_raster(flood_data):
@@ -22,7 +23,7 @@ def polygonize_flood_raster(flood_data):
     """
     data = flood_data.astype('uint8')
     shapes_gen = rasterio.features.shapes(data.values, mask=data.values != 0, transform=data.rio.transform())
-    polygons = [shape(geom) for geom, value in shapes_gen if value == 3]  # Adjust the condition as needed
+    polygons = [shape(geom) for geom, value in shapes_gen if value == CLASS_BOTH]  # flood = both bands flagged
 
     # create a GPD GDF from the polygons
     gdf = gpd.GeoDataFrame({'geometry': polygons})
@@ -235,14 +236,14 @@ def aggregate_monthly(infile, outfile=None):
                 valid_count = np.zeros((height, width), dtype=np.uint16)
                 for band_index in selected_band_indices:
                     band_arr = src.read(band_index)
-                    combined_band += (band_arr == 3).astype(np.uint8)  # Assuming condition for summing is (band_arr == 3)
+                    combined_band += (band_arr == CLASS_BOTH).astype(np.uint8)  # count dates classified as flood (both bands)
                     valid_count += (~np.isnan(band_arr)).astype(np.uint16)
 
                 # A pixel with zero valid (non-NaN) observations across
                 # every date in the month has no real information --
                 # e.g. a tile-edge interpolation artifact (see
                 # preprocessing.clip_xarray_using_id) or a genuine
-                # coverage gap. `band_arr == 3` is False for NaN too, so
+                # coverage gap. `band_arr == CLASS_BOTH` is False for NaN too, so
                 # without this check such a pixel would silently read as
                 # "flooded on zero dates" (0), indistinguishable from a
                 # real, fully-observed non-flood pixel. Write nodata

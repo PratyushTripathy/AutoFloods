@@ -510,7 +510,42 @@ def download_nasadem(bbox, source, overview_level=1, nodata=0.0, max_workers=2):
     return mosaic_xarray
 
 # define a function to export xarray.DataArray object to TIFF file
-def export_xarray(xarray_data, filename, bandnames=None):
+def _read_class_band(path):
+    """Read band 1 of a class raster as float32 with NaN wherever the file's
+    nodata value (255 for uint8 class rasters, NaN for legacy float files)
+    is set."""
+    with rasterio.open(path) as src:
+        arr = src.read(1).astype(np.float32)
+        nd = src.nodata
+    if nd is not None and not (isinstance(nd, float) and np.isnan(nd)):
+        arr[arr == nd] = np.nan
+    return arr
+
+
+def merge_class_arrays(arrays):
+    """Per-pixel merge of same-date flood class arrays by flood-evidence
+    rank (detectors.base.CLASS_MERGE_RANK): both > single band > neither.
+    Nodata (NaN, or CLASS_NODATA) never beats a valid class; a pixel is
+    nodata only where every input is nodata. Returns float with NaN
+    nodata when any input is float, else uint8 with CLASS_NODATA."""
+    from autofloods.detectors.base import CLASS_MERGE_RANK, CLASS_NODATA
+    arrays = [np.asarray(a) for a in arrays]
+    is_float = any(np.issubdtype(a.dtype, np.floating) for a in arrays)
+    out = np.full(arrays[0].shape, np.nan if is_float else CLASS_NODATA,
+                  dtype=np.float32 if is_float else np.uint8)
+    best_rank = np.zeros(arrays[0].shape, dtype=np.int8)
+    for a in arrays:
+        valid = ~np.isnan(a) if np.issubdtype(a.dtype, np.floating) else (a != CLASS_NODATA)
+        rank = np.zeros(a.shape, dtype=np.int8)
+        for cls, r in CLASS_MERGE_RANK.items():
+            rank[valid & (a == cls)] = r
+        take = valid & (rank > best_rank)
+        out[take] = a[take]
+        best_rank = np.where(take, rank, best_rank)
+    return out
+
+
+def export_xarray(xarray_data, filename, bandnames=None, dtype=None, nodata=None, tags=None):
     """
     Write a DataArray to `filename` as a Cloud Optimized GeoTIFF (COG) --
     tiled, DEFLATE-compressed, with internal overviews auto-built by
@@ -523,10 +558,20 @@ def export_xarray(xarray_data, filename, bandnames=None):
 
     Only 2D (y, x) and 3D (band, y, x) `xarray_data` is supported.
 
+    The CRS is written from `xarray_data.rio.crs` when present. By
+    default the file is float32 with NaN nodata; pass dtype='uint8' and
+    nodata=255 (detectors.base.CLASS_NODATA) for class rasters, in which
+    case NaN is replaced by `nodata` before writing. `tags`, a dict, is
+    written as dataset-level GeoTIFF metadata.
+
     Parameters
     ----------
     xarray_data                 : The Xarray dataset or data array to be exported.
     filename                    : The path and filename of the output GeoTIFF file.
+    bandnames                   : Optional band descriptions.
+    dtype                       : rasterio dtype string (default 'float32').
+    nodata                      : nodata value (default NaN for float, required for integer dtypes).
+    tags                        : optional dict of dataset tags.
     """
     # NOTE: only 2D/3D xarray_data is actually handled below -- other
     # dimensionalities hit a broken error path (this print(), then a
@@ -556,11 +601,20 @@ def export_xarray(xarray_data, filename, bandnames=None):
         else:
             print('Number of dimensions in input data exceed three. Please check.')
 
+        out_dtype = np.dtype(dtype or 'float32')
+        is_float = np.issubdtype(out_dtype, np.floating)
+        if nodata is None:
+            if not is_float:
+                raise ValueError('export_xarray: nodata is required for an integer dtype')
+            nodata = np.nan
+        crs = getattr(getattr(xarray_data, 'rio', None), 'crs', None)
+
         # Define the metadata for the output file
         profile = {
             'driver': 'COG',
-            'dtype': rasterio.float32,
-            'nodata': np.nan,
+            'dtype': out_dtype.name,
+            'nodata': nodata,
+            'crs': crs,
             'width': cols,
             'height': rows,
             'count': xarray_data.shape[0] if len(xarray_data.dims) == 3 else 1,
@@ -568,7 +622,7 @@ def export_xarray(xarray_data, filename, bandnames=None):
             # float32 data -> horizontal-differencing predictor 3 (not 2,
             # which is for integer data and compresses float32 worse).
             'compress': 'DEFLATE',
-            'predictor': 3,
+            'predictor': 3 if is_float else 2,
             # 'nearest' never introduces values outside the original data
             # range in the overview pyramid -- a safe default across every
             # caller of this function, whether the array is continuous
@@ -577,22 +631,32 @@ def export_xarray(xarray_data, filename, bandnames=None):
             'overview_resampling': 'nearest',
         }
 
+        def _prepare(arr):
+            arr = np.asarray(arr)
+            if is_float:
+                return arr.astype(out_dtype, copy=False)
+            if np.issubdtype(arr.dtype, np.floating):
+                arr = np.where(np.isnan(arr), nodata, arr)
+            return arr.astype(out_dtype)
+
         with rasterio.open(
                 filename,
                 'w', **profile) as dst:
             # if input array is 2D
             if len(xarray_data.dims) == 2:
-                dst.write(xarray_data.data, 1)
+                dst.write(_prepare(xarray_data.data), 1)
             # if input data is 3D
             elif len(xarray_data.dims) == 3:
                 for band in range(xarray_data.shape[0]):
-                    dst.write(xarray_data.data[band, :, :], band+1)
+                    dst.write(_prepare(xarray_data.data[band, :, :]), band+1)
             else:
-                raise('InputDataDimensionError: Unexpected number of dimensions found in the input data.')
+                raise ValueError('InputDataDimensionError: Unexpected number of dimensions found in the input data.')
 
             if bandnames:
                 for n, item in enumerate(bandnames):
                     dst.set_band_description(n+1, item)
+            if tags:
+                dst.update_tags(**{k: str(v) for k, v in tags.items()})
 
 
 # define a function to convert numpy array to xarray object using a reference xarray object
@@ -763,7 +827,7 @@ def sanitize_scene_id_for_filename(scene_id):
 def combine_flood_dates(flood_data, date_index=-5):
     """
     Collapse same-date scenes into one flood layer per date, taking the
-    per-pixel maximum across scenes (np.maximum.reduce) -- so a pixel
+    per-pixel rank merge across scenes (merge_class_arrays) -- so a pixel
     flagged flooded (class 3, see detectors.ZScoreDetector) by ANY scene
     on a given date stays flooded in that date's combined layer, even if
     other same-date scenes disagree.
@@ -793,7 +857,7 @@ def combine_flood_dates(flood_data, date_index=-5):
         ))
 
         data_dict = {
-            u_date: np.maximum.reduce([
+            u_date: merge_class_arrays([
                 flood_data[key].to_numpy()
                 for key in flood_data
                 if _extract_date_token(key, date_index) == u_date
@@ -813,7 +877,7 @@ def combine_flood_dates(flood_data, date_index=-5):
         ))
 
         data_dict = {
-            key: np.maximum.reduce([
+            key: merge_class_arrays([
                 rasterio.open(filepath).read(1)
                 for filepath in flood_data
                 if _extract_date_token(filepath, date_index) == key
@@ -883,7 +947,7 @@ def combine_flood_dates_from_paths(scene_id_to_path, date_index=-5):
         paths_by_date.setdefault(date, []).append(path)
 
     return {
-        date: np.maximum.reduce([rasterio.open(path).read(1) for path in paths])
+        date: merge_class_arrays([_read_class_band(path) for path in paths])
         for date, paths in sorted(paths_by_date.items())
     }
 
@@ -917,10 +981,12 @@ def flood_data_3dstack_from_paths(scene_id_to_path, date_index=-5):
         shape = (len(dates_list), first.height, first.width)
         dtype = first.dtypes[0]
 
-    floods_stacked = np.empty(shape, dtype=dtype)
+    # Class rasters are written uint8 with CLASS_NODATA; merge in float with
+    # NaN nodata so the in-memory stack keeps the package-wide convention.
+    floods_stacked = np.empty(shape, dtype=np.float32)
     for i, date in enumerate(dates_list):
-        floods_stacked[i] = np.maximum.reduce([
-            rasterio.open(path).read(1) for path in paths_by_date[date]
+        floods_stacked[i] = merge_class_arrays([
+            _read_class_band(path) for path in paths_by_date[date]
         ])
 
     return dates_list, floods_stacked

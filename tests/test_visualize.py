@@ -137,7 +137,7 @@ class TestPlotScenesAndFloods:
         rng = np.random.default_rng(1)
         for i in range(n):
             scene_id = _mpc_scene_id(f'202407{i + 1:02d}', track=i + 1)
-            _write_wet_scene_and_flood(fm, scene_id, rng, flood_value=(3 if i == 0 else 0))
+            _write_wet_scene_and_flood(fm, scene_id, rng, flood_value=(1 if i == 0 else 0))
         return n
 
     @pytest.mark.parametrize('n_scenes,expected_cols,expected_row_pairs', [

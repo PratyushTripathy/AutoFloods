@@ -178,17 +178,19 @@ def plot_terrain(fm, aoi_id):
     return fig
 
 
+# Class encoding per autofloods.detectors.base: 0 neither, 1 both (flood),
+# 2 VV-only, 3 VH-only.
 _FLOOD_CLASS_COLORS = {
     0: '#f0f0f0',   # not flooded
-    1: '#74a9cf',   # VH-only (low confidence)
+    1: '#045a8d',   # flood (both VV and VH)
     2: '#2b8cbe',   # VV-only (low confidence)
-    3: '#045a8d',   # high-confidence flood
+    3: '#74a9cf',   # VH-only (low confidence)
 }
 _FLOOD_CLASS_LABELS = {
     0: 'Not flooded',
-    1: 'VH-only (low confidence)',
+    1: 'Flood (VV and VH)',
     2: 'VV-only (low confidence)',
-    3: 'High-confidence flood',
+    3: 'VH-only (low confidence)',
 }
 _FLOOD_MASKED_COLOR = 'lightgray'
 _FLOOD_MASKED_LABEL = 'Masked / no data'

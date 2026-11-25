@@ -2,6 +2,24 @@
 
 from abc import ABC, abstractmethod
 
+# Per-pixel flood class encoding shared by every FloodDetector and every
+# consumer in this package (merge, aggregation, smoothing, polygonize,
+# visualize). Changed in 0.1.0a29 from the previous 0/1/2/3 =
+# none/VH/VV/both scheme so that the smallest non-zero code is the flood
+# product itself and so that per-date rasters can be written as uint8
+# with a real nodata value.
+CLASS_NEITHER = 0      # neither band flagged (or flagged on a steep pixel)
+CLASS_BOTH = 1         # VV and VH both flagged: the flood definition
+CLASS_VV_ONLY = 2      # VV flagged only
+CLASS_VH_ONLY = 3      # VH flagged only
+CLASS_NODATA = 255     # no valid observation (NaN in memory, 255 on disk)
+CLASS_DESC = 'flood_class: 0 neither, 1 both VV and VH (flood), 2 VV only, 3 VH only, 255 no data'
+# Merge rank for same-date scenes: the class with the strongest flood
+# evidence wins per pixel (both > single band > neither); nodata never
+# beats a valid observation.
+CLASS_MERGE_RANK = {CLASS_NEITHER: 1, CLASS_VV_ONLY: 2, CLASS_VH_ONLY: 2, CLASS_BOTH: 3}
+
+
 import xarray as xr
 
 
@@ -32,7 +50,10 @@ class FloodDetector(ABC):
         Given the baseline from fit_baseline() and one wet-season scene
         (a DataArray with band=['vv_ds', 'vh_ds']), return a classified
         DataArray using this package's existing 0/1/2/3
-        (none/VH/VV/high-confidence) encoding.
+        (neither/both/VV-only/VH-only) encoding: CLASS_NEITHER=0,
+        CLASS_BOTH=1 (the flood definition), CLASS_VV_ONLY=2,
+        CLASS_VH_ONLY=3; NaN where no valid observation (written as
+        CLASS_NODATA=255 on disk).
         """
 
     @property

@@ -14,7 +14,8 @@ requires_baseline_fitting flag lets a detector (e.g. a pretrained
 model loading weights once, globally) skip fit_baseline() entirely.
 """
 
-from .base import FloodDetector
+from .base import (FloodDetector, CLASS_NEITHER, CLASS_BOTH, CLASS_VV_ONLY, CLASS_VH_ONLY,
+                   CLASS_NODATA, CLASS_DESC, CLASS_MERGE_RANK)
 from .zscore import ZScoreDetector
 from .otsu import OtsuDetector
 

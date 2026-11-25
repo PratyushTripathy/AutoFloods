@@ -52,9 +52,8 @@ def map_anomaly_cells(pre_xarray, post_xarray, vv_thd, vh_thd):
     # 3. flood cells identified in both VV and VH bands
     # handling conditional update was real pain, be cautious in future
     combined_floods = floods_vv + floods_vh
-    combined_floods = combined_floods.where(floods_vh.values != 1, 1)
-    combined_floods = combined_floods.where(floods_vv.values != 1, 2)
-    combined_floods = combined_floods.where((floods_vv + floods_vh).values != 2, 3)
+    from ..detectors.zscore import _combine_band_flags
+    combined_floods = _combine_band_flags(floods_vv, floods_vh)
 
     # combine flood extent for VV and VH bands
 

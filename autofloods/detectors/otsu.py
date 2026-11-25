@@ -90,12 +90,10 @@ class OtsuDetector(FloodDetector):
         floods_vv = self._below_otsu_threshold(vv).astype(int)
         floods_vh = self._below_otsu_threshold(vh).astype(int)
 
-        # Same combination logic as ZScoreDetector.detect(): 1 = VH-only,
-        # 2 = VV-only, 3 = both bands agree (high confidence).
-        combined_floods = floods_vv + floods_vh
-        combined_floods = combined_floods.where(floods_vh.values != 1, 1)
-        combined_floods = combined_floods.where(floods_vv.values != 1, 2)
-        combined_floods = combined_floods.where((floods_vv + floods_vh).values != 2, 3)
+        # Same combination logic as ZScoreDetector.detect(): 1 = both
+        # bands agree (flood), 2 = VV-only, 3 = VH-only (detectors.base).
+        from .zscore import _combine_band_flags
+        combined_floods = _combine_band_flags(floods_vv, floods_vh)
 
         invalid = vv.isnull() | vh.isnull()
         combined_floods = combined_floods.where(~invalid.values)

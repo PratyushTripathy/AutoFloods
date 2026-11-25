@@ -42,7 +42,7 @@ def test_bimodal_scene_flags_water_as_high_confidence():
     detector = OtsuDetector()
     result = detector.detect(baseline=None, wet_scene=_wet_scene_from_band(band))
 
-    assert (result.values[:, half:] == 3).mean() > 0.95
+    assert (result.values[:, half:] == 1).mean() > 0.95
     assert (result.values[:, :half] == 0).mean() > 0.95
 
 

@@ -80,7 +80,7 @@ class TestPolygonizeFloodRaster:
         da.rio.write_crs("EPSG:4326", inplace=True)
         return da
 
-    def test_only_class_3_cells_are_polygonized(self):
+    def test_only_flood_cells_are_polygonized(self):
         array = np.array(
             [
                 [0, 1, 2],
@@ -99,18 +99,18 @@ class TestPolygonizeFloodRaster:
         # and not meaningful for this synthetic grid
         with pytest.warns(UserWarning, match="geographic CRS"):
             total_area = gdf.geometry.area.sum()
-        n_class3_cells = int((array == 3).sum())
-        assert total_area == pytest.approx(n_class3_cells)
+        n_flood_cells = int((array == 1).sum())
+        assert total_area == pytest.approx(n_flood_cells)
 
     def test_crs_matches_input_raster(self):
-        array = np.array([[3, 0], [0, 3]], dtype="uint8")
+        array = np.array([[1, 0], [0, 1]], dtype="uint8")
         flood_data = self._make_flood_data(array)
         gdf = postprocessing.polygonize_flood_raster(flood_data)
         assert gdf.crs is not None
         assert gdf.crs.to_epsg() == 4326
 
-    def test_no_class_3_cells_returns_empty_geodataframe(self):
-        array = np.array([[0, 1], [2, 1]], dtype="uint8")
+    def test_no_flood_cells_returns_empty_geodataframe(self):
+        array = np.array([[0, 3], [2, 3]], dtype="uint8")
         flood_data = self._make_flood_data(array)
         gdf = postprocessing.polygonize_flood_raster(flood_data)
         assert len(gdf) == 0
@@ -127,16 +127,16 @@ class TestSmoothenFloodRaster:
         # one isolated speckle pixel (misclassified as 3 inside the 0
         # region) that a majority filter should remove.
         array = np.zeros((7, 7), dtype='float64')
-        array[:, 4:] = 3
-        array[2, 1] = 3  # speckle, deep inside the class-0 region
+        array[:, 4:] = 1
+        array[2, 1] = 1  # speckle, deep inside the class-0 region
 
         smoothed = postprocessing.smoothen_flood_raster(array, kernel_size=3)
 
         assert smoothed[2, 1] == 0  # speckle removed
-        # boundary still separates 0s from 3s at the same column -- not
+        # boundary still separates 0s from 1s at the same column -- not
         # washed out into some blended/incorrect value
         np.testing.assert_array_equal(smoothed[:, :4], 0)
-        np.testing.assert_array_equal(smoothed[:, 4:], 3)
+        np.testing.assert_array_equal(smoothed[:, 4:], 1)
 
     def test_nan_gap_with_valid_neighbors_is_resolved(self):
         array = np.full((5, 5), 2.0)
@@ -165,7 +165,7 @@ class TestSmoothenFloodRaster:
         # that a 3x3 kernel can't out-vote it (majority still speckle),
         # but a 5x5 kernel reaches enough class-0 neighbors to flip it.
         array = np.zeros((9, 9), dtype='float64')
-        array[4, 4] = 3
+        array[4, 4] = 1
 
         smoothed_3 = postprocessing.smoothen_flood_raster(array, kernel_size=3)
         smoothed_5 = postprocessing.smoothen_flood_raster(array, kernel_size=5)
@@ -195,7 +195,7 @@ class TestSmoothenFloodRaster:
 
     def test_preserves_dataarray_type_dims_and_coords(self):
         array = xr.DataArray(
-            np.array([[0, 0, 0], [0, 3, 0], [0, 0, 0]], dtype='float64'),
+            np.array([[0, 0, 0], [0, 1, 0], [0, 0, 0]], dtype='float64'),
             dims=('y', 'x'), coords={'y': [2, 1, 0], 'x': [0, 1, 2]},
         )
         smoothed = postprocessing.smoothen_flood_raster(array, kernel_size=3)
@@ -228,9 +228,9 @@ class TestAggregateMonthly:
                 dst.set_band_description(i, name)
 
     def test_band_count_matches_unique_months(self, tmp_path):
-        jan1 = np.array([[3, 1], [0, np.nan]])
-        jan2 = np.array([[3, 3], [0, np.nan]])
-        feb1 = np.array([[1, 0], [3, np.nan]])
+        jan1 = np.array([[1, 3], [0, np.nan]])
+        jan2 = np.array([[1, 1], [0, np.nan]])
+        feb1 = np.array([[3, 0], [1, np.nan]])
 
         infile = tmp_path / "tile_stack.tif"
         self._write_stack(
@@ -253,9 +253,9 @@ class TestAggregateMonthly:
     def test_per_pixel_monthly_counts_and_nodata_for_unobserved_pixel(self, tmp_path):
         # pixel (1,1) is NaN across every band, in both months -- must
         # come back as nodata (255), never a false 0
-        jan1 = np.array([[3, 1], [0, np.nan]])
-        jan2 = np.array([[3, 3], [0, np.nan]])
-        feb1 = np.array([[1, 0], [3, np.nan]])
+        jan1 = np.array([[1, 3], [0, np.nan]])
+        jan2 = np.array([[1, 1], [0, np.nan]])
+        feb1 = np.array([[3, 0], [1, np.nan]])
 
         infile = tmp_path / "tile_stack.tif"
         self._write_stack(
@@ -275,7 +275,7 @@ class TestAggregateMonthly:
             jan_band = src.read(1)
             feb_band = src.read(2)
 
-            # (0,0): flooded (class 3) on both Jan dates -> count 2
+            # (0,0): flooded (class 1) on both Jan dates -> count 2
             assert jan_band[0, 0] == 2
             # (0,1): flooded on only the second Jan date -> count 1
             assert jan_band[0, 1] == 1
@@ -296,7 +296,7 @@ class TestAggregateMonthly:
         # pixel (0,0) is valid (non-NaN) on only one of two Jan dates and
         # is flooded on that one date -- should be a real count of 1,
         # not nodata, since it has at least one valid observation
-        jan1 = np.array([[3.0, 0.0]])
+        jan1 = np.array([[1.0, 0.0]])
         jan2 = np.array([[np.nan, 0.0]])
 
         infile = tmp_path / "tile_stack.tif"

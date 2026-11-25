@@ -112,10 +112,10 @@ def test_detect_returns_valid_encoding(detector_cls):
         f'0/1/2/3 encoding: {valid_values}'
     )
     # The fixture's land/water split is clean and identical in both
-    # bands, so every detector should find *some* high-confidence (3)
+    # bands, so every detector should find *some* flood (class 1, both bands)
     # water on the water half and mostly 0 on the land half -- a coarse
     # sanity check that detect() is doing something, not just returning
     # a constant.
     half = wet_scene.sizes['x'] // 2
-    assert (result.values[:, half:] == 3).mean() > 0.8
+    assert (result.values[:, half:] == 1).mean() > 0.8
     assert (result.values[:, :half] == 0).mean() > 0.8

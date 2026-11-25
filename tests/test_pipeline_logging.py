@@ -237,7 +237,7 @@ class TestMapFloods:
         fm.wet_scene_paths = {TILE_ID: {'scene_a': str(wet_scene_path)}}
 
         classified = xr.DataArray(
-            np.array([[3, 3], [0, 1]]), dims=('y', 'x'), coords={'y': [1, 0], 'x': [0, 1]},
+            np.array([[1, 1], [0, 3]]), dims=('y', 'x'), coords={'y': [1, 0], 'x': [0, 1]},
         )
         fm.detector = MagicMock()
         fm.detector.requires_slope_mask = False

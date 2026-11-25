@@ -253,10 +253,10 @@ class TestStreamingMatchesOldInMemoryComputation:
             np.testing.assert_array_equal(new_slice, old_stack[i])
 
         # sanity: the two same-date scenes' floods (VV-only at (0,0),
-        # VH-only at (1,1)) both survive the max-combine for 20240715
+        # VH-only at (1,1)) both survive the rank merge for 20240715
         combined_0715 = new_by_date.sel(date='20240715').values
         assert combined_0715[0, 0] == 2  # VV-only flood
-        assert combined_0715[1, 1] == 1  # VH-only flood
+        assert combined_0715[1, 1] == 3  # VH-only flood
 
     def test_valid_count_matches(self, tmp_path, monkeypatch):
         # generate_number_of_scenes() must return a per-pixel VALID
@@ -413,7 +413,7 @@ class TestMapFloodsSlopeThdRename:
         # regardless of masking (see SCENE_DEFS), so confirm masking
         # actually ran differently by checking the flooded pixel (1, 0)
         # -- still correctly classified, unaffected by the slope at (1, 1).
-        assert unmasked.values[1, 0] == 3
+        assert unmasked.values[1, 0] == 1
 
     def test_rel_slope_thd_alias_forwards_and_warns(self, tmp_path, monkeypatch):
         fm = _make_flood_mapper(tmp_path)
@@ -666,7 +666,7 @@ class TestMapFloodsOperaStyleSceneIdsFilenameCollision:
         for scene_id, pixel in flooded_pixel_by_scene.items():
             with rasterio.open(paths[scene_id]) as ds:
                 arr = ds.read(1)
-            assert arr[pixel] == 3, f'{scene_id} should be high-confidence-flooded at {pixel}'
+            assert arr[pixel] == 1, f'{scene_id} should be flood (both bands) at {pixel}'
         with rasterio.open(paths['OPERA_PASS_20240705']) as ds:
             arr = ds.read(1)
         assert (arr == 0).all(), 'OPERA_PASS_20240705 has no flood anywhere and should read all-zero'
@@ -690,6 +690,6 @@ class TestMapFloodsOperaStyleSceneIdsFilenameCollision:
 
         stack = fm.flood_by_date[TILE_ID]
         assert sorted(stack.date.values.tolist()) == ['20240701', '20240705', '20240710']
-        assert stack.sel(date='20240701').values[0, 0] == 3
-        assert stack.sel(date='20240710').values[1, 1] == 3
+        assert stack.sel(date='20240701').values[0, 0] == 1
+        assert stack.sel(date='20240710').values[1, 1] == 1
         assert (stack.sel(date='20240705').values == 0).all()

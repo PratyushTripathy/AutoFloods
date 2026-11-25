@@ -1699,13 +1699,24 @@ class flood_mapper():
                     )
 
                 n_scenes += 1
-                n_flooded += int((classified == 3).sum())
+                n_flooded += int((classified == autofloods.detectors.CLASS_BOTH).sum())
 
                 outfile_flood = flood_raster_outfile.replace(
                     '_id.tif',
                     f'_DRY_{dry_year_begin}_{dry_year_end}_WET_{wet_yearmonth_begin}_{wet_yearmonth_end}_{id}_{autofloods.utils.sanitize_scene_id_for_filename(scene_id)}.tif'
                 )
-                autofloods.utils.export_xarray(classified, outfile_flood)
+                autofloods.utils.export_xarray(
+                    classified, outfile_flood,
+                    bandnames=[autofloods.detectors.CLASS_DESC],
+                    dtype='uint8', nodata=autofloods.detectors.CLASS_NODATA,
+                    tags={
+                        'class_codes': '0=neither;1=both VV and VH (flood);2=VV only;3=VH only;255=nodata',
+                        'rule': f'VV z<{vv_thd} and/or VH z<{vh_thd}; classes 1-3 only where slope<{slope_thd}',
+                        'detector': type(self.detector).__name__,
+                        'units': 'dB',
+                        'autofloods_version': __version__,
+                    },
+                )
                 scene_out[scene_id] = outfile_flood
                 del classified
 
@@ -1821,8 +1832,9 @@ class flood_mapper():
         """
         Collapse map_floods()'s per-scene classifications into one band
         per observed DATE per AOI (utils.flood_data_3dstack_from_paths --
-        same-date scenes take the per-pixel max, so any scene flagging a
-        pixel flooded wins for that date). Reads map_floods()'s exported
+        same-date scenes are merged per pixel by flood-evidence rank,
+        detectors.base.CLASS_MERGE_RANK, so the scene with the strongest
+        flag wins for that date and nodata never beats a valid value). Reads map_floods()'s exported
         classified rasters from disk (self.flood_dict's paths) one
         date's worth at a time -- typically 1 scene, occasionally a
         handful for same-day multi-track coverage -- never the whole

@@ -5,6 +5,20 @@ import xarray as xr
 from .base import FloodDetector
 
 
+
+def _combine_band_flags(floods_vv, floods_vh):
+    """Fold two 0/1 per-band flag DataArrays into the package class
+    encoding (see detectors.base): CLASS_BOTH where both flag,
+    CLASS_VV_ONLY / CLASS_VH_ONLY where one does, CLASS_NEITHER otherwise."""
+    from .base import CLASS_BOTH, CLASS_NEITHER, CLASS_VH_ONLY, CLASS_VV_ONLY
+    vv = floods_vv.values == 1
+    vh = floods_vh.values == 1
+    combined = floods_vv * 0 + CLASS_NEITHER
+    combined = combined.where(~(vv & ~vh), CLASS_VV_ONLY)
+    combined = combined.where(~(vh & ~vv), CLASS_VH_ONLY)
+    combined = combined.where(~(vv & vh), CLASS_BOTH)
+    return combined
+
 class ZScoreDetector(FloodDetector):
     """
     Z-score anomaly detection on VV/VH backscatter, adapted from Tripathy
@@ -51,7 +65,7 @@ class ZScoreDetector(FloodDetector):
         """
         Classify `wet_scene` against `baseline` using per-band Z-score
         thresholds (self.vv_thd, self.vh_thd). Returns the 0/1/2/3
-        (none/VH/VV/high-confidence) encoding described in
+        (neither/both/VV-only/VH-only) encoding described in
         FloodDetector.detect. Pixels where either band's anomaly is NaN
         (e.g. a tile-edge artifact or missing input data) are set to NaN
         in the output rather than 0, so gaps aren't misread as "not
@@ -65,14 +79,7 @@ class ZScoreDetector(FloodDetector):
         anomaly_vh = (wet_scene.loc['vh_ds'] - baseline.loc['vh_mean']) / baseline.loc['vh_std']
         floods_vh = (anomaly_vh < self.vh_thd).astype(int)
 
-        # here's what numbers in the flood map mean
-        # 1. flood cells identified in the VH band
-        # 2. flood cells identified in the VV band
-        # 3. flood cells identified in both VV and VH bands
-        combined_floods = floods_vv + floods_vh
-        combined_floods = combined_floods.where(floods_vh.values != 1, 1)
-        combined_floods = combined_floods.where(floods_vv.values != 1, 2)
-        combined_floods = combined_floods.where((floods_vv + floods_vh).values != 2, 3)
+        combined_floods = _combine_band_flags(floods_vv, floods_vh)
 
         # `NaN < threshold` evaluates to False, so a NaN baseline or
         # wet-scene pixel (e.g. a tile-edge interpolation artifact, or a
