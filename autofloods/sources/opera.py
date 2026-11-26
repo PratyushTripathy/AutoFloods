@@ -196,11 +196,23 @@ class OPERASource(STACSource):
             "returning DataArrays."
         )
 
-    def read_vv_vh(self, item, overview_level=None, bbox=None):
+    def read_vv_vh(self, item, overview_level=None, bbox=None, target_grid=None, overlap='average'):
         """
-        Download item's bursts to local disk, mosaic each band into a VRT,
-        and return (vv_dataarray, vh_dataarray) covering the pass's full
-        footprint. overview_level is accepted for interface compatibility
+        Download item's bursts to local disk and return
+        (vv_dataarray, vh_dataarray).
+
+        With `target_grid` (an autofloods.sources.composite.TargetGrid)
+        each burst is warped straight onto that grid with a nearest-
+        neighbour WarpedVRT, reading only its overlapping window, and
+        pixels covered by more than one burst are averaged in linear
+        power (overlap='average'); nodata, NaN and non-positive values
+        never enter the mean. The result is already on the tile grid, in
+        the tile CRS, one array per band, with a CRS and transform set.
+        overlap='first' keeps the previous behaviour (a gdalbuildvrt
+        mosaic, first burst wins on overlap) but still warps that mosaic
+        onto the grid. Without `target_grid` the previous path runs
+        unchanged: a gdalbuildvrt mosaic of the whole bursts covering the
+        pass's full footprint, in the bursts' own CRS. overview_level is accepted for interface compatibility
         but ignored -- OPERA RTC-S1 GeoTIFFs ship without an internal
         overview pyramid. bbox is likewise accepted (per the STACSource
         contract) but ignored: bursts are downloaded whole to local disk
@@ -233,10 +245,25 @@ class OPERASource(STACSource):
         # behavior (open-time directory probes, range-request patterns)
         # entirely -- only a plain sequential requests.get() touches the
         # network.
+        if overlap not in ('average', 'first'):
+            raise ValueError(f"overlap must be 'average' or 'first', got {overlap!r}")
+
         tmp_dir = tempfile.mkdtemp(prefix="opera_dl_")
         try:
             vv_paths = [self._download_burst(b.assets[self._vv_asset_key].href, tmp_dir) for b in item.bursts]
             vh_paths = [self._download_burst(b.assets[self._vh_asset_key].href, tmp_dir) for b in item.bursts]
+            if target_grid is not None:
+                from .composite import composite_files_to_grid, composite_to_dataarray
+                if overlap == 'average':
+                    vv_mean, _ = composite_files_to_grid(vv_paths, target_grid)
+                    vh_mean, _ = composite_files_to_grid(vh_paths, target_grid)
+                else:
+                    # first-burst-wins: a VRT mosaic, then one warp of that
+                    # mosaic onto the grid
+                    vv_mean, _ = composite_files_to_grid([self._build_vrt(vv_paths)], target_grid)
+                    vh_mean, _ = composite_files_to_grid([self._build_vrt(vh_paths)], target_grid)
+                return (composite_to_dataarray(vv_mean, target_grid, name='vv'),
+                        composite_to_dataarray(vh_mean, target_grid, name='vh'))
             vv_vrt = self._build_vrt(vv_paths)
             vh_vrt = self._build_vrt(vh_paths)
             # open_rasterio_with_retry() already calls .load() internally,

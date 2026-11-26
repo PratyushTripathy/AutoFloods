@@ -65,6 +65,12 @@ class STACSource(ABC):
         OPERASource, whose per-burst files are downloaded whole by
         design -- see its docstring) -- callers must not assume the
         returned DataArray is windowed just because bbox was passed.
+
+        A source MAY additionally accept target_grid (an
+        autofloods.sources.composite.TargetGrid) and return arrays already
+        warped onto that grid, in its CRS, with a CRS and transform set;
+        callers detect this by checking the returned array's CRS against
+        the grid's. A source that does not accept it is called without it.
         """
 
     @abstractmethod

@@ -26,7 +26,32 @@ _DEFAULT_MAX_WORKERS = 2
 
 
 # define a function to read VV and VH tif files from the cloud and store all images in memory
-def read_sentinel1_stac(stac_item, source, overview_level=3, bbox=None):
+def tile_target_grid(grid_shapefile_path, aoi_id, cell_size=30):
+    """
+    The fixed per-tile output grid clip_xarray_using_id() resamples onto,
+    as an autofloods.sources.composite.TargetGrid: the AOI polygon's
+    bounds in its own UTM zone (utils.zone_to_epsg of the grid row's
+    `zone`), top-left at (x_min, y_max), `cell_size` pixels, extent
+    rounded outward to whole pixels. If the grid row carries explicit
+    `epsg`, `left`, `top`, `right`, `bottom` columns (an exact-footprint
+    tile file, e.g. Sentinel-2 MGRS tiles) those are used verbatim.
+    """
+    from ..sources.composite import TargetGrid
+    gdf = gpd.read_file(grid_shapefile_path)
+    row = gdf.loc[gdf['ID'].isin([aoi_id])]
+    if len(row) != 1:
+        raise ValueError(f'AOI {aoi_id!r} not found exactly once in {grid_shapefile_path}')
+    cols = ('epsg', 'left', 'top', 'right', 'bottom')
+    if all(c in row.columns for c in cols) and row[list(cols)].notna().all(axis=None):
+        r = row.iloc[0]
+        return TargetGrid.from_bounds(f'EPSG:{int(r.epsg)}', float(r.left), float(r.bottom),
+                                      float(r.right), float(r.top), float(cell_size))
+    tile_utm_zone = zone_to_epsg(row['zone'].values[0])
+    x_min, y_min, x_max, y_max = row.to_crs(tile_utm_zone).total_bounds
+    return TargetGrid.from_bounds(tile_utm_zone, x_min, y_min, x_max, y_max, float(cell_size))
+
+
+def read_sentinel1_stac(stac_item, source, overview_level=3, bbox=None, target_grid=None):
     """
     Read a STAC item's VV/VH bands and convert them from linear power to
     decibels (see utils.linear_to_decibel). Does NOT reproject -- every
@@ -40,6 +65,10 @@ def read_sentinel1_stac(stac_item, source, overview_level=3, bbox=None):
     source (autofloods.sources.STACSource) : Data source used to resolve VV/VH asset hrefs
                                               for stac_item, regardless of catalog.
     overview_level (int, optional)  : The level of overviews to use for reading the data. Default is 3.
+    target_grid (TargetGrid, optional): when given, passed through to a source that supports it
+                                       (OPERASource) so bursts are warped and averaged straight
+                                       onto the tile grid; the returned arrays then carry that
+                                       grid's CRS and transform.
     bbox (tuple, optional)          : (minx, miny, maxx, maxy) in EPSG:4326, the AOI(s) actually
                                        being processed this run -- passed through to
                                        source.read_vv_vh() as an optional windowed-read hint
@@ -60,7 +89,11 @@ def read_sentinel1_stac(stac_item, source, overview_level=3, bbox=None):
     # windowed subset of it if bbox is given and the source supports it).
     # Bounded GDAL HTTP timeout + retry with backoff is applied inside each
     # source's implementation (see autofloods.utils.open_rasterio_with_retry).
-    vv_ds, vh_ds = source.read_vv_vh(stac_item, overview_level=overview_level, bbox=bbox)
+    if target_grid is not None:
+        vv_ds, vh_ds = source.read_vv_vh(stac_item, overview_level=overview_level, bbox=bbox,
+                                         target_grid=target_grid)
+    else:
+        vv_ds, vh_ds = source.read_vv_vh(stac_item, overview_level=overview_level, bbox=bbox)
 
     # convert linear power to decibels; values <= 0 (and existing NaN)
     # are masked to NaN before the logarithm so no -inf/NaN-from-log
