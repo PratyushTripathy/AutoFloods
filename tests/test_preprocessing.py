@@ -518,6 +518,7 @@ class TestComputeDryBaselineStats:
 
         result = preprocessing.compute_dry_baseline_stats(
             clipped_dict, grid_path, 'tile1', max_workers=1, cell_size=100,
+            min_n=1,  # a 2-scene fixture: this test is about NaN propagation, not the min_n floor
         )
 
         assert np.isnan(result['vv']['mean'].values).all()

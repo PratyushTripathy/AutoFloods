@@ -260,7 +260,10 @@ def _welford_update(state, x):
     return {'count': count, 'mean': mean, 'm2': m2}
 
 
-def _welford_finalize(state):
+DEFAULT_MIN_BASELINE_DATES = 3  # pixels seen on fewer valid dry dates get a NaN baseline
+
+
+def _welford_finalize(state, min_n=DEFAULT_MIN_BASELINE_DATES):
     """
     (mean, std) DataArrays from a Welford accumulator state -- population
     std (ddof=0), matching xr.DataArray.std()'s default, which is what
@@ -268,14 +271,19 @@ def _welford_finalize(state):
     (non-NaN) observations across every scene are NaN in both outputs,
     matching what an all-NaN slice's nanmean/nanstd would produce.
     """
-    valid = state['count'] > 0
+    # Pixels with fewer than `min_n` valid (non-NaN) observations get NaN
+    # mean and std: a standard deviation from one or two samples is not
+    # usable as a baseline, and a zero std would make every anomaly
+    # infinite. min_n=1 reproduces the previous count > 0 behaviour.
+    valid = state['count'] >= max(1, int(min_n))
     mean = state['mean'].where(valid)
-    variance = (state['m2'] / state['count']).where(valid)
+    variance = (state['m2'] / state['count'].where(valid, other=1.0)).where(valid)
     std = np.sqrt(variance)
     return mean, std
 
 
-def compute_dry_baseline_stats(clipped_dict, grid_shapefile_path, id, max_workers=None, cell_size=30):
+def compute_dry_baseline_stats(clipped_dict, grid_shapefile_path, id, max_workers=None, cell_size=30,
+                               min_n=DEFAULT_MIN_BASELINE_DATES):
     """
     Per-pixel dry-season mean and standard deviation for VV and VH,
     computed via Welford's online algorithm one aligned scene at a time,
@@ -407,8 +415,8 @@ def compute_dry_baseline_stats(clipped_dict, grid_shapefile_path, id, max_worker
                 if next_item is not None:
                     in_flight.add(executor.submit(_align_one, next_item))
 
-    vv_mean, vv_std = _welford_finalize(vv_state)
-    vh_mean, vh_std = _welford_finalize(vh_state)
+    vv_mean, vv_std = _welford_finalize(vv_state, min_n=min_n)
+    vh_mean, vh_std = _welford_finalize(vh_state, min_n=min_n)
 
     return {
         'vv': {'mean': vv_mean, 'std': vv_std},
@@ -417,7 +425,7 @@ def compute_dry_baseline_stats(clipped_dict, grid_shapefile_path, id, max_worker
     }
 
 
-def compute_dry_baseline_stats_from_paths(path_dict, max_workers=None):
+def compute_dry_baseline_stats_from_paths(path_dict, max_workers=None, min_n=DEFAULT_MIN_BASELINE_DATES):
     """
     Same Welford's-algorithm fold as compute_dry_baseline_stats(), but
     reading each scene from a persistent per-scene disk cache
@@ -500,8 +508,8 @@ def compute_dry_baseline_stats_from_paths(path_dict, max_workers=None):
                 if next_path is not None:
                     in_flight.add(executor.submit(_load_one, next_path))
 
-    vv_mean, vv_std = _welford_finalize(vv_state)
-    vh_mean, vh_std = _welford_finalize(vh_state)
+    vv_mean, vv_std = _welford_finalize(vv_state, min_n=min_n)
+    vh_mean, vh_std = _welford_finalize(vh_state, min_n=min_n)
 
     return {
         'vv': {'mean': vv_mean, 'std': vv_std},

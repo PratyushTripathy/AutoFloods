@@ -98,7 +98,8 @@ def run_one_aoi(cfg, aoi_id):
     fm.get_s1_items(dry_wet='dry')
     print(f'[{aoi_id}] dry scenes: {len(fm.dry_aoi_scene_dict.get(aoi_id, []))}', flush=True)
     fm.read_scenes(dry_wet='dry', overview_level=overview_level, max_workers=max_workers)
-    fm.generate_mean_std_by_aoi(reproject_max_workers=reproject_max_workers)
+    fm.generate_mean_std_by_aoi(reproject_max_workers=reproject_max_workers,
+                                min_n=dates_cfg.get('min_dry_dates', None))
     print(f'[{aoi_id}] mean/std computed', flush=True)
 
     fm.prepare_slope(
@@ -123,8 +124,8 @@ def run_one_aoi(cfg, aoi_id):
     # kwarg by hand, not this config-key compatibility mapping.
     slope_thd = detection_cfg.get('slope_thd', detection_cfg.get('rel_slope_thd', 15))
     fm.map_floods(
-        vv_thd=detection_cfg.get('vv_thd', -3),
-        vh_thd=detection_cfg.get('vh_thd', -3),
+        vv_thd=detection_cfg.get('vv_thd', None),  # None -> the detector's default (-2.5)
+        vh_thd=detection_cfg.get('vh_thd', None),
         slope_thd=slope_thd,
         export_vector=False, export_maps=False,
     )

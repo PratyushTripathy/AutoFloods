@@ -1055,9 +1055,15 @@ class flood_mapper():
 
         logger.info(f'Read {n_scenes} {dry_wet}-season scene(s)')
 
-    def generate_mean_std_by_aoi(self, reproject_max_workers=None):
+    def generate_mean_std_by_aoi(self, reproject_max_workers=None, min_n=None):
         """
         Fit each AOI's dry-season Z-score baseline (self.detector.fit_baseline)
+
+        min_n (int, optional): minimum number of valid dry-season dates a
+        pixel needs for a baseline; pixels below it get NaN mean and std
+        and therefore nodata in every classification. Defaults to
+        preprocessing.DEFAULT_MIN_BASELINE_DATES (3). Recorded on the
+        instance as self.baseline_min_n and written into output tags.
         from its dry scenes, write it to NetCDF, and load it into
         self.mean_std_by_aoi -- alongside any already-processed AOIs
         reloaded from disk (load_mean_std_by_aoi()).
@@ -1124,6 +1130,7 @@ class flood_mapper():
             is True, in which case it's left resident for the rest of
             this flood_mapper instance's life.
         """
+        self.baseline_min_n = int(min_n) if min_n is not None else preprocessing.DEFAULT_MIN_BASELINE_DATES
         reproject_max_workers = self._resolve_concurrency(
             reproject_max_workers=reproject_max_workers)['reproject_max_workers']
         ids_to_fit = [id for id in self.selected_grid_id if not id in self.already_processed_aoi_ids]
@@ -1141,6 +1148,7 @@ class flood_mapper():
                 id: preprocessing.compute_dry_baseline_stats(
                     reprojected_clipped_dry[id], self.grid_shapefile_path, id,
                     max_workers=reproject_max_workers, cell_size=self.cell_size,
+                    min_n=self.baseline_min_n,
                 )
                 for id in tqdm(reprojected_clipped_dry, desc='Fitting dry-season baseline', disable=None)
             }
@@ -1152,6 +1160,7 @@ class flood_mapper():
             dry_stats = {
                 id: preprocessing.compute_dry_baseline_stats_from_paths(
                     self.dry_scene_paths[id], max_workers=reproject_max_workers,
+                    min_n=self.baseline_min_n,
                 )
                 for id in tqdm(ids_to_fit, desc='Fitting dry-season baseline', disable=None)
             }
@@ -1520,7 +1529,7 @@ class flood_mapper():
             f'{n_scenes} scene(s) total'
         )
 
-    def map_floods(self, vv_thd=-3, vh_thd=-3, slope_thd=15, export_vector=False, export_maps=False,
+    def map_floods(self, vv_thd=None, vh_thd=None, slope_thd=15, export_vector=False, export_maps=False,
                    smooth=False, smooth_kernel_size=3, rel_slope_thd=None):
         """
         Classify every wet-season scene against its AOI's baseline
@@ -1608,6 +1617,12 @@ class flood_mapper():
             one per scene, only if export_maps=True (no new attribute
             set for this one -- files only).
         """
+        # Thresholds default to the detector's own (ZScoreDetector: -2.5),
+        # so the API, the detector and the CLI agree; pass a value to override.
+        if vv_thd is None:
+            vv_thd = getattr(self.detector, 'vv_thd', -2.5)
+        if vh_thd is None:
+            vh_thd = getattr(self.detector, 'vh_thd', -2.5)
         if rel_slope_thd is not None:
             warnings.warn(
                 "map_floods()'s rel_slope_thd parameter is deprecated and will be "
@@ -1712,6 +1727,8 @@ class flood_mapper():
                     tags={
                         'class_codes': '0=neither;1=both VV and VH (flood);2=VV only;3=VH only;255=nodata',
                         'rule': f'VV z<{vv_thd} and/or VH z<{vh_thd}; classes 1-3 only where slope<{slope_thd}',
+                        'vv_thd': vv_thd, 'vh_thd': vh_thd, 'slope_thd': slope_thd,
+                        'baseline_min_n': getattr(self, 'baseline_min_n', 'unknown'),
                         'detector': type(self.detector).__name__,
                         'units': 'dB',
                         'autofloods_version': __version__,

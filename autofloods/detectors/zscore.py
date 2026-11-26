@@ -1,5 +1,6 @@
 # autofloods/detectors/zscore.py
 
+import numpy as np
 import xarray as xr
 
 from .base import FloodDetector
@@ -24,10 +25,9 @@ class ZScoreDetector(FloodDetector):
     Z-score anomaly detection on VV/VH backscatter, adapted from Tripathy
     & Malladi (2022) / Global Flood Mapper. A pixel is flagged as flooded
     where its wet-season Z-score (relative to the dry-season per-pixel
-    mean and standard deviation) falls at or below a threshold. Pixels
-    flagged in both VV and VH are high-confidence floods (class 3);
-    pixels flagged in only one band are low-confidence floods (class 1
-    or 2). This is the pipeline's default and only field-validated
+    mean and standard deviation) falls below a threshold. Pixels flagged
+    in both VV and VH are the flood class (1); pixels flagged in only one
+    band are VV-only (2) or VH-only (3) -- see detectors.base. This is the pipeline's default and only field-validated
     detector.
     """
 
@@ -88,7 +88,10 @@ class ZScoreDetector(FloodDetector):
         # indistinguishable from a real negative observation. Re-mask
         # with NaN wherever either band's input was actually invalid, so
         # it exports and aggregates as nodata instead of a false zero.
-        invalid = anomaly_vv.isnull() | anomaly_vh.isnull()
+        # A zero-std baseline pixel yields an infinite anomaly; treat it as
+        # invalid like NaN (the baseline's min_n floor normally prevents it).
+        invalid = (anomaly_vv.isnull() | anomaly_vh.isnull()
+                   | ~np.isfinite(anomaly_vv.values) | ~np.isfinite(anomaly_vh.values))
         combined_floods = combined_floods.where(~invalid.values)
 
         return combined_floods

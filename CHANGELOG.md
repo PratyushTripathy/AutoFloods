@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+Three steps of the IGP-to-AutoFloods alignment (see the plan in the session
+notes). All three change numbers; the Bihar record will be reprocessed.
+
+- **Flood class codes are now 0 neither, 1 both VV and VH (the flood
+  definition), 2 VV only, 3 VH only, 255 nodata on disk.** Defined once in
+  `autofloods.detectors.base` and used by every detector and consumer.
+  Replaces the previous 0/1/2/3 = none/VH/VV/both scheme; existing classified
+  rasters are not readable under the new codes. Same-date scenes merge per
+  pixel by flood-evidence rank (both > single band > neither; nodata never
+  beats a valid value) instead of a numeric max.
+- **`utils.export_xarray` writes the CRS**, accepts `dtype`, `nodata` and
+  `tags`, and per-scene class rasters are uint8 with nodata 255, a class band
+  description, and tags recording the codes, rule, detector, thresholds,
+  slope threshold, baseline `min_n` and package version.
+- **OPERA bursts are warped straight onto the tile grid and averaged where
+  they overlap** (`OPERASource.read_vv_vh(target_grid=...)`, nearest-neighbour
+  `WarpedVRT`, tolerance 1e-6, nodata never averaged in), via the new
+  `autofloods.sources.composite` module; `overlap='first'` keeps the old
+  first-burst-wins mosaic. Validated on IGP tile 45RVK, 2020-07-17, against the
+  edge-flood-crop-impact composite: identical valid masks, 99.87% of pixels
+  bit-equal, maximum 3.8e-6 dB difference. The orchestrator does not use the
+  grid yet (streaming rewrite).
+- **Baseline minimum dates `min_n` (default 3):** a pixel seen on fewer valid
+  dry-season dates gets a NaN mean and std and so nodata in every
+  classification (`preprocessing.DEFAULT_MIN_BASELINE_DATES`;
+  `generate_mean_std_by_aoi(min_n=)`; config `dates.min_dry_dates`). A
+  zero-std baseline pixel now classifies as nodata instead of an infinite
+  anomaly.
+- **One z-score threshold default, -2.5**, in the detector, in
+  `flood_mapper.map_floods` (which now defers to the detector when `vv_thd`
+  / `vh_thd` are not given) and in the CLI config loader, which previously
+  defaulted to -3. Still user-overridable everywhere.
+
 ## 0.1.0a28
 
 **Lowered the default concurrency for `max_workers`/`reproject_max_workers`
