@@ -128,3 +128,19 @@ class TestExportXarrayMetadata:
         da = self._da(np.zeros((2, 2)))
         with pytest.raises(ValueError, match='nodata'):
             utils.export_xarray(da, str(tmp_path / 'bad.tif'), dtype='uint8')
+
+
+class TestExportXarrayTransform:
+    def test_pixel_centre_coordinates_give_edge_aligned_transform(self, tmp_path):
+        # 4 x 3 pixels of 30 m whose coordinates are pixel CENTRES: the file's
+        # origin must be half a pixel outside the first centre, and the pixel
+        # must be exactly 30 m, not (span / n)
+        y = 2999985.0 - np.arange(3) * 30.0
+        x = 399975.0 + np.arange(4) * 30.0
+        da = xr.DataArray(np.zeros((3, 4), dtype="float32"), dims=("y", "x"), coords={"y": y, "x": x}).rio.write_crs("EPSG:32645")
+        path = str(tmp_path / "t.tif")
+        utils.export_xarray(da, path)
+        with rasterio.open(path) as src:
+            assert (src.transform.c, src.transform.f) == (399960.0, 3000000.0)
+            assert src.res == (30.0, 30.0)
+            assert (src.width, src.height) == (4, 3)

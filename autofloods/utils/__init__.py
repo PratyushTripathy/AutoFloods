@@ -545,6 +545,28 @@ def merge_class_arrays(arrays):
     return out
 
 
+def _transform_for(xarray_data, xmin, ymin, xmax, ymax, cols, rows):
+    """GeoTransform for a DataArray. rioxarray's own transform (pixel edges)
+    is used when it is set; otherwise one is built from the coordinate
+    arrays, treating them as PIXEL CENTRES. The previous
+    from_bounds(xmin, ymin, xmax, ymax) on centre coordinates placed every
+    written raster half a pixel inward and shrank its pixel by one part in
+    the image width (the 29.991 m pixel seen on 30 m grids)."""
+    rio = getattr(xarray_data, 'rio', None)
+    if rio is not None:
+        try:
+            t = rio.transform(recalc=True)
+            if t is not None and t.a != 0 and t.e != 0 and not (t.a == 1 and t.e == 1 and t.c == 0 and t.f == 0):
+                return t
+        except Exception:
+            pass
+    if cols > 1 and rows > 1:
+        xres = (xmax - xmin) / (cols - 1)
+        yres = (ymax - ymin) / (rows - 1)
+        return rasterio.transform.from_origin(xmin - xres / 2, ymax + yres / 2, xres, yres)
+    return rasterio.transform.from_bounds(xmin, ymin, xmax, ymax, cols, rows)
+
+
 def export_xarray(xarray_data, filename, bandnames=None, dtype=None, nodata=None, tags=None):
     """
     Write a DataArray to `filename` as a Cloud Optimized GeoTIFF (COG) --
@@ -618,7 +640,7 @@ def export_xarray(xarray_data, filename, bandnames=None, dtype=None, nodata=None
             'width': cols,
             'height': rows,
             'count': xarray_data.shape[0] if len(xarray_data.dims) == 3 else 1,
-            'transform': rasterio.transform.from_bounds(xmin, ymin, xmax, ymax, cols, rows),
+            'transform': _transform_for(xarray_data, xmin, ymin, xmax, ymax, cols, rows),
             # float32 data -> horizontal-differencing predictor 3 (not 2,
             # which is for integer data and compresses float32 worse).
             'compress': 'DEFLATE',
