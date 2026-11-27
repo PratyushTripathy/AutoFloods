@@ -80,7 +80,8 @@ class OPERASource(STACSource):
     exists to fix.
     """
 
-    def __init__(self, collection=OPERA_RTC_S1_COLLECTION, vv_asset_key="0_VV", vh_asset_key="0_VH"):
+    def __init__(self, collection=OPERA_RTC_S1_COLLECTION, vv_asset_key="0_VV", vh_asset_key="0_VH",
+                 download_workers=4):
         """
         Parameters
         ----------
@@ -98,6 +99,9 @@ class OPERASource(STACSource):
         """
         self._collection = collection
         self._vv_asset_key = vv_asset_key
+        # bounded thread pool for per-burst downloads (network-bound; the
+        # IGP pipeline used 4-6). 1 = sequential.
+        self.download_workers = max(1, int(download_workers))
         self._vh_asset_key = vh_asset_key
         self._catalog = None
         self._session = None
@@ -250,8 +254,16 @@ class OPERASource(STACSource):
 
         tmp_dir = tempfile.mkdtemp(prefix="opera_dl_")
         try:
-            vv_paths = [self._download_burst(b.assets[self._vv_asset_key].href, tmp_dir) for b in item.bursts]
-            vh_paths = [self._download_burst(b.assets[self._vh_asset_key].href, tmp_dir) for b in item.bursts]
+            hrefs = ([b.assets[self._vv_asset_key].href for b in item.bursts]
+                     + [b.assets[self._vh_asset_key].href for b in item.bursts])
+            if self.download_workers > 1 and len(hrefs) > 1:
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor(max_workers=self.download_workers) as pool:
+                    local = list(pool.map(lambda h: self._download_burst(h, tmp_dir), hrefs))
+            else:
+                local = [self._download_burst(h, tmp_dir) for h in hrefs]
+            n = len(item.bursts)
+            vv_paths, vh_paths = local[:n], local[n:]
             if target_grid is not None:
                 from .composite import composite_files_to_grid, composite_to_dataarray
                 if overlap == 'average':

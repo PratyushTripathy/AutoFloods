@@ -114,7 +114,7 @@ class flood_mapper():
                  dry_years=list(range(2015, 2021)), wet_duration=['2020/07', '2020/09'], slope_dir=None,
                  source=None, detector=None, output_dir=None, cell_size=30,
                  aoi=None, grid_mode=None, grid_tile_size_km=None, grid_dry_months=None,
-                 keep_intermediate_in_memory=False):
+                 keep_intermediate_in_memory=False, cache_scenes=False):
         """
         Construct a flood_mapper and create its output directory tree.
         See the module-level pipeline overview in this class's docstring
@@ -240,6 +240,12 @@ class flood_mapper():
         self.id_key = id_col
         self.dry_date_col = dry_date_col
         self.keep_intermediate_in_memory = keep_intermediate_in_memory
+        # cache_scenes=False (default): run_streaming() composites each date
+        # straight onto the tile grid, classifies, writes one COG and
+        # discards the inputs; no per-scene NetCDF cache is written.
+        # cache_scenes=True: the previous read_scenes()/prepare_wet_scenes()/
+        # map_floods() path, which keeps a reprojected NetCDF per scene.
+        self.cache_scenes = cache_scenes
         # Set the first time _resolve_concurrency() falls back to the
         # default max_workers/reproject_max_workers for this instance,
         # so the "running with conservative defaults" notice logs once
@@ -1792,6 +1798,192 @@ class flood_mapper():
                         flood_xarray=classified,
                         outfile_flood=outfile_flood
                     )
+
+    # ------------------------------------------------------------------
+    # Streaming per-date pipeline (default since 0.1.0a29)
+    # ------------------------------------------------------------------
+    def run_streaming(self, vv_thd=None, vh_thd=None, slope_thd=15, min_n=None,
+                      min_coverage=None, min_dry_dates=None, per_date_hook=None, overwrite=False):
+        """
+        Produce every per-date class raster for each AOI without caching
+        any scene: for each date, bursts are composited straight onto the
+        AOI's tile grid (sources.composite, averaging overlaps), converted
+        to dB, classified by self.detector against a baseline built the
+        same way from the dry season, slope-masked, written as a uint8 COG
+        with class tags, and discarded. Requires a source that accepts
+        target_grid= (OPERASource); MPCSource is not supported here yet
+        and raises NotImplementedError.
+
+        Baseline: a tile-year with fewer than `min_dry_dates` (default
+        streaming.DEFAULT_MIN_DRY_DATES = 3) dry-season dates found is not
+        processed; prep_<id>.json records the outcome and NoDryDataError
+        is raised so a driver can mark the tile-year and move on. Pixels
+        seen on fewer than `min_n` (default
+        preprocessing.DEFAULT_MIN_BASELINE_DATES = 3) dates are NaN in the
+        baseline, so nodata in every class raster. The baseline is set on
+        self.mean_std_by_aoi[id] and written to disk as before.
+
+        Coverage: a date whose valid classified coverage of the tile is at
+        or below `min_coverage` (default streaming.DEFAULT_MIN_COVERAGE =
+        0.01) is skipped and logged; no raster is written for it. Every
+        date's outcome goes to <output_base>/flood_raster/dates_<id>.csv.
+
+        per_date_hook(path, date, row), if given, is called after each
+        raster is written (e.g. to polygonize or render it); it is not
+        called for skipped dates. Resumable: a date whose raster already
+        exists, or whose dates.csv row says skipped, is not re-done unless
+        overwrite=True.
+
+        Sets self.flood_dict ({aoi_id: {pass_id: path}}) and
+        self._wet_scene_valid_count_by_aoi exactly as prepare_wet_scenes()
+        + map_floods() do, so merge_floods_by_date(),
+        generate_number_of_scenes() and monthly_sum() run unchanged.
+        Returns {aoi_id: outcome dict}.
+        """
+        import csv
+        import inspect
+        import time
+        from . import streaming
+        from .preprocessing import tile_target_grid, DEFAULT_MIN_BASELINE_DATES
+        if vv_thd is None:
+            vv_thd = getattr(self.detector, 'vv_thd', -2.5)
+        if vh_thd is None:
+            vh_thd = getattr(self.detector, 'vh_thd', -2.5)
+        if hasattr(self.detector, 'vv_thd'):
+            self.detector.vv_thd = vv_thd
+        if hasattr(self.detector, 'vh_thd'):
+            self.detector.vh_thd = vh_thd
+        min_n = int(min_n) if min_n is not None else DEFAULT_MIN_BASELINE_DATES
+        min_coverage = streaming.DEFAULT_MIN_COVERAGE if min_coverage is None else float(min_coverage)
+        min_dry_dates = streaming.DEFAULT_MIN_DRY_DATES if min_dry_dates is None else int(min_dry_dates)
+        self.baseline_min_n = min_n
+        if 'target_grid' not in inspect.signature(self.source.read_vv_vh).parameters:
+            raise NotImplementedError(
+                f'{type(self.source).__name__}.read_vv_vh does not accept target_grid; the streaming '
+                'pipeline currently supports OPERASource only. Use cache_scenes=True for this source.')
+
+        yearmonthtag = self._yearmonthtag()
+        flood_raster_dir = os.path.join(self.output_base, 'flood_raster')
+        os.makedirs(flood_raster_dir, exist_ok=True)
+        self.flood_dict = {}
+        self._wet_scene_valid_count_by_aoi = {}
+        if not hasattr(self, 'mean_std_by_aoi'):
+            self.mean_std_by_aoi = {}
+        if not hasattr(self, 'wet_scene_paths'):
+            self.wet_scene_paths = {}
+        self.streaming_outcome = {}
+
+        for aoi_id in self.selected_grid_id:
+            grid = tile_target_grid(self.grid_shapefile_path, aoi_id, cell_size=self.cell_size)
+            prep_path = os.path.join(self.output_base, f'prep_{aoi_id}.json')
+            dates_csv = os.path.join(flood_raster_dir, f'dates_{aoi_id}.csv')
+            n_dry = len(self.dry_aoi_scene_dict.get(aoi_id, []))
+            n_wet = len(self.wet_aoi_scene_dict.get(aoi_id, []))
+            outcome = {'aoi_id': aoi_id, 'n_dry_dates': n_dry, 'n_wet_dates': n_wet,
+                       'min_dry_dates': min_dry_dates, 'min_n': min_n, 'min_coverage': min_coverage,
+                       'grid': dict(grid.__dict__)}
+            if n_dry < min_dry_dates:
+                outcome['status'] = f'nodata: only {n_dry} dry-season date(s) found (need {min_dry_dates})'
+                self.streaming_outcome[aoi_id] = outcome
+                with open(prep_path, 'w') as fh:
+                    json.dump(outcome, fh, indent=1)
+                logger.warning(f'AOI {aoi_id}: {outcome["status"]} -- tile-year is all nodata, not processed')
+                raise streaming.NoDryDataError(outcome['status'])
+            outcome['status'] = 'ok'
+            with open(prep_path, 'w') as fh:
+                json.dump(outcome, fh, indent=1)
+
+            # ---- baseline (streamed, one composite at a time) ----
+            baseline_path = os.path.join(
+                self.output_base, 'mean_std',
+                f'{min(self.dry_years)}_{max(self.dry_years)}_aoi_{aoi_id}_vv_vh_mean_std.nc')
+            if os.path.exists(baseline_path) and not overwrite:
+                base = streaming.load_baseline(baseline_path, grid)
+                logger.info(f'AOI {aoi_id}: baseline reloaded from {baseline_path}')
+            else:
+                dry_by_id = {p.id: p for p in self.dry_s1_scenes}
+                dry_passes = sorted((dry_by_id[s] for s in self.dry_aoi_scene_dict[aoi_id]), key=lambda p: p.id)
+                base, _ = streaming.stream_baseline(self.source, dry_passes, grid, min_n)
+                os.makedirs(os.path.dirname(baseline_path), exist_ok=True)
+                streaming.save_baseline(base, baseline_path)
+            self.mean_std_by_aoi[aoi_id] = base
+
+            # ---- slope on the same grid ----
+            slope = None
+            if self.detector.requires_slope_mask:
+                slope_path = os.path.join(self.slope_dir, SLOPE_OUTFILE).replace('_id.nc', f'_{aoi_id}.nc')
+                sl = xr.load_dataarray(slope_path, engine='rasterio').rio.write_crs(grid.crs)
+                sl = sl.rio.reproject_match(base, resampling=Resampling.nearest)
+                slope = np.asarray(sl.values)[0]
+                del sl
+
+            # ---- per-date loop ----
+            rows, done = [], {}
+            if os.path.exists(dates_csv) and not overwrite:
+                with open(dates_csv) as fh:
+                    for r in csv.DictReader(fh):
+                        done[r['pass_id']] = r
+            wet_by_id = {p.id: p for p in self.wet_s1_scenes}
+            wet_passes = sorted((wet_by_id[s] for s in self.wet_aoi_scene_dict[aoi_id]), key=lambda p: p.id)
+            out = {}
+            valid_count = np.zeros(grid.shape, dtype=int)
+            tags_base = {
+                'class_codes': '0=neither;1=both VV and VH (flood);2=VV only;3=VH only;255=nodata',
+                'rule': f'VV z<{vv_thd} and/or VH z<{vh_thd}; classes 1-3 only where slope<{slope_thd}',
+                'vv_thd': vv_thd, 'vh_thd': vh_thd, 'slope_thd': slope_thd, 'baseline_min_n': min_n,
+                'min_coverage': min_coverage, 'detector': type(self.detector).__name__, 'units': 'dB',
+                'composite': 'per-burst WarpedVRT nearest, overlaps averaged in linear power',
+                'autofloods_version': __version__,
+            }
+            for p in tqdm(wet_passes, desc=f'Streaming dates for AOI {aoi_id}', disable=None):
+                out_path = os.path.join(
+                    flood_raster_dir,
+                    f'floodextent_{yearmonthtag}_{aoi_id}_'
+                    f'{autofloods.utils.sanitize_scene_id_for_filename(p.id)}.tif')
+                prior = done.get(p.id)
+                if prior is not None and not overwrite and (
+                        (prior['status'] == 'ok' and os.path.exists(out_path))
+                        or str(prior['status']).startswith('skipped')):
+                    rows.append(prior)
+                    if prior['status'] == 'ok':
+                        out[p.id] = out_path
+                        with rasterio.open(out_path) as s:
+                            valid_count += (s.read(1) != autofloods.detectors.CLASS_NODATA)
+                    continue
+                t0 = time.time()
+                vv, vh = self.source.read_vv_vh(p, target_grid=grid)
+                vv_db, vh_db = streaming.linear_pair_to_db(vv, vh)
+                del vv, vh
+                status, coverage, counts = streaming.classify_and_write(
+                    self.detector, base, vv_db, vh_db, grid, slope, slope_thd, out_path,
+                    dict(tags_base, pass_id=p.id, date=streaming.date_of_pass(p.id)),
+                    min_coverage=min_coverage)
+                del vv_db, vh_db
+                row = {'pass_id': p.id, 'date': streaming.date_of_pass(p.id), 'status': status,
+                       'coverage': round(coverage, 4), 'n_bursts': len(getattr(p, 'bursts', [])),
+                       'seconds': round(time.time() - t0, 1),
+                       **{f'px_class_{k}': v for k, v in counts.items()}}
+                rows.append(row)
+                if status == 'ok':
+                    out[p.id] = out_path
+                    with rasterio.open(out_path) as s:
+                        valid_count += (s.read(1) != autofloods.detectors.CLASS_NODATA)
+                    if per_date_hook is not None:
+                        per_date_hook(out_path, row['date'], row)
+                else:
+                    logger.info(f'AOI {aoi_id}: {p.id} {status} (coverage {coverage:.4f})')
+                streaming.write_dates_csv(dates_csv, rows)
+            streaming.write_dates_csv(dates_csv, rows)
+            self.flood_dict[aoi_id] = out
+            self._wet_scene_valid_count_by_aoi[aoi_id] = valid_count
+            self.wet_scene_paths[aoi_id] = {}
+            n_skip = sum(1 for r in rows if str(r['status']).startswith('skipped'))
+            outcome.update(n_dates_written=len(out), n_dates_skipped=n_skip)
+            self.streaming_outcome[aoi_id] = outcome
+            with open(prep_path, 'w') as fh:
+                json.dump(outcome, fh, indent=1)
+            logger.info(f'AOI {aoi_id}: streamed {len(out)} date(s), skipped {n_skip}')
+        return self.streaming_outcome
 
     def _yearmonthtag(self):
         """Shared dry/wet date-range tag used to name every downstream
