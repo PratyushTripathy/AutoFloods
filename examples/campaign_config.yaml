@@ -1,0 +1,50 @@
+# Example config for the campaign driver (autofloods-campaign / autofloods.campaign).
+# Everything except grid, tile, year and out_root lives here.
+#
+#   autofloods-campaign grid --bbox 85.0 25.0 86.0 26.0 --dry-months 04,05 --id-from-label --out grid.gpkg
+#   autofloods-campaign run  --grid grid.gpkg --years 2019-2020 --config examples/campaign_config.yaml --out-root output/campaign
+#   autofloods-campaign run  ... --executor slurm --partition <name> --throttle 20      # one Slurm array per wave
+#   autofloods-campaign status --grid grid.gpkg --years 2019-2020 --out-root output/campaign
+#
+# Outputs per tile-year under <out_root>/<year>/tile<ID>/: flood_raster/*.tif (one uint8
+# class raster per date: 0 none, 1 flood (VV and VH), 2 VV only, 3 VH only, 255 nodata),
+# flood_raster/dates_<ID>.csv, the merged-by-date stack, valid-scene count, monthly sum,
+# summary_<ID>_<year>.tif (5 bands) and duration_<ID>_<year>.tif (5 bands, days x 2).
+
+source:
+  type: opera            # opera (OPERA RTC-S1 via CMR-STAC, needs ~/.netrc Earthdata login) | mpc (cached path only)
+  download_workers: 4    # parallel burst downloads per date
+
+detector:
+  type: zscore           # zscore | otsu
+
+detection:
+  vv_thd: -2.5           # z-score thresholds (dB); omit for the detector default (-2.5)
+  vh_thd: -2.5
+  slope_thd: 15          # degrees; classes 1-3 only where slope < slope_thd
+
+dates:
+  wet_window: 07/15-10/31   # MM/DD-MM/DD, applied to each campaign year
+  dry_years_offset: 0       # dry season from the same year (-1 = previous year)
+  dry_date_col: dry_month   # grid column with '04,05' or '04/01-05/31'
+  min_n: 3                  # baseline: a pixel needs >= min_n valid dry dates
+  min_dry_dates: 3          # a tile with fewer dry dates is recorded as nodata
+
+streaming:
+  min_coverage: 0.01        # skip a date with < 1% valid pixels on the tile
+  cache_scenes: false       # true = the previous cached read/prepare/map path
+
+postprocess:
+  flood_def: "1"            # class codes counted as flood in monthly sum, summary and duration: "1" | "1|2|3" | ...
+  duration: true            # write duration_<ID>_<year>.tif
+  gap_tol: 1                # dry valid dates an episode may bridge
+  min_episode_length: 1     # flooded valid dates an episode needs to be kept
+  smooth: false             # per-date majority smoothing (writes *_smooth3.tif)
+  polygonize: false         # per-date flood polygons (*.gpkg, EPSG:4326)
+  render: false             # per-date quick-look PNGs
+
+slope:
+  dem_overview: 0
+  buffer: 500
+
+cell_size: 30

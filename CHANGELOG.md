@@ -2,8 +2,63 @@
 
 ## Unreleased
 
-Three steps of the IGP-to-AutoFloods alignment (see the plan in the session
-notes). All three change numbers; the Bihar record will be reprocessed.
+The IGP-to-AutoFloods alignment: AutoFloods now does directly what the
+edge-flood-crop-impact pipeline did on 105 tiles. The first four items
+change numbers; the Bihar record will be reprocessed.
+
+- **Streaming pipeline** (`flood_mapper.run_streaming`, `autofloods.streaming`):
+  dry-season baseline by Welford folding one composite at a time, each wet
+  date warped onto the tile grid, classified and written as one uint8 class
+  raster, no per-scene cache (`cache_scenes=False` is the constructor
+  default; the YAML CLI `scripts/run_autofloods.py` streams by default and
+  `read.cache_scenes: true` restores the cached path). Dates with valid
+  coverage below `min_coverage` (default 1%) are skipped and listed in
+  `flood_raster/dates_<id>.csv`; tiles with fewer than `min_dry_dates`
+  (default 3) dry dates raise `NoDryDataError` and write `prep_<id>.json`.
+  Validated on IGP tile 45RVK, 2020: identical date lists, baseline within
+  2e-6 dB, 99.99955% of classified pixels identical.
+- **Grid generation** (`autofloods.grid.generate_grid`): new default
+  `mode='s2_mgrs'` reads the exact Sentinel-2 MGRS footprints from the
+  Element 84 STAC (reproduces all 105 IGP tiles with identical bounds);
+  `mode='fishnet'` adds `overlap_km` (default 2 km) and snaps bounds to the
+  pixel size; the old approximation is `mode='mgrs_approx'` (the names
+  `'mgrs'` and `'utm_fishnet'` still work with a `DeprecationWarning`).
+  Grids carry `tile_id, epsg, left, top, right, bottom, res`; `dry_months=`
+  stamps the dry season; `id_from_label=True` uses MGRS labels as IDs.
+  **AOI IDs may be strings**; **`zone` is optional when `epsg` is present**
+  (`utils.tile_epsg`, `utils.aoi_id_key`). `flood_mapper(aoi=...)` with an
+  `OPERASource` now defaults to `s2_mgrs` (was the approximation), so the
+  generated tile set for a given AOI can differ from earlier releases.
+- **Day-resolution windows**: `wet_duration` accepts `'YYYY/MM/DD'` (or
+  `'YYYY-MM-DD'`), `dry_month` accepts `'MM/DD-MM/DD'`; month forms unchanged.
+- **Summaries**: `postprocessing.aggregate_monthly(flood_classes=...)` and
+  `flood_mapper.monthly_sum(flood_classes=...)` count any chosen set of class
+  codes (default `(1,)`, both bands); new `postprocessing.duration` computes
+  **flood duration in days** per pixel from the per-date rasters (valid-date
+  midpoint intervals, episodes merged across `gap_tol` dry dates, 5-band
+  uint16 COG: flood_days, n_episodes, longest_episode_days, first_flood_doy,
+  n_valid_dates), ported from the IGP pipeline; new
+  `postprocessing.standalone.tile_year_summary` writes the 5-band tile-year
+  summary (valid dates, flood dates, share flooded, VV-only, VH-only dates).
+- **Standalone post-processing** on written rasters
+  (`postprocessing.standalone`): `smooth_class_raster`,
+  `polygonize_class_raster`, `render_class_raster`, `monthly_summary`, and
+  `hook(...)` to run them per date through `run_streaming(per_date_hook=)`.
+  The core writes only per-date class rasters.
+- **Campaign driver** (`autofloods.campaign`, console script
+  `autofloods-campaign`): many tile-years with file-derived state
+  (done/nodata/pending), retries, a give-up ledger and per-task JSON records;
+  `LocalExecutor` (process pool, default) or `--executor slurm` (one array per
+  wave, throttled; the core never imports Slurm). Subcommands `grid`, `run`,
+  `task`, `status`; a YAML config carries source, detector, thresholds,
+  windows and post-processing options.
+- `prepare_slope` no longer requires an in-memory baseline: without one it
+  regrids onto the tile's target grid (the streaming case).
+- `utils.export_xarray` builds the geotransform from pixel-centre
+  coordinates (fixes a half-pixel shift that moved rasters by one pixel at
+  the IGP tile size).
+
+Earlier items of the same alignment:
 
 - **Flood class codes are now 0 neither, 1 both VV and VH (the flood
   definition), 2 VV only, 3 VH only, 255 nodata on disk.** Defined once in

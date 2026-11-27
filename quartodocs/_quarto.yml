@@ -49,6 +49,20 @@ quartodoc:
       desc: "Generate a tiling grid from an AOI when you don't already have one."
       contents:
         - grid.generate_grid
+        - grid.s2_mgrs_tiles
+    - title: "Campaign driver"
+      desc: "Run many tile-years with file-derived state, from Python or the autofloods-campaign CLI."
+      contents:
+        - campaign.Campaign
+        - campaign.run_tile_year
+        - campaign.LocalExecutor
+        - campaign.SlurmExecutor
+    - title: "Streaming"
+      desc: "Baseline folding and per-date classification without a scene cache."
+      contents:
+        - streaming.stream_baseline
+        - streaming.classify_and_write
+        - streaming.load_slope_on_grid
     - title: "Data sources"
       desc: "STACSource and its implementations -- how AutoFloods reads Sentinel-1/DEM data."
       contents:
@@ -76,6 +90,13 @@ quartodoc:
         - postprocessing.smoothen_flood_raster
         - postprocessing.flood_duration_count
         - postprocessing.aggregate_monthly
+        - postprocessing.duration.compute_duration
+        - postprocessing.duration.flood_duration
+        - postprocessing.standalone.smooth_class_raster
+        - postprocessing.standalone.polygonize_class_raster
+        - postprocessing.standalone.render_class_raster
+        - postprocessing.standalone.tile_year_summary
+        - postprocessing.standalone.hook
     - title: "Utilities"
       desc: "Raster I/O, date handling, STAC search helpers."
       contents:
@@ -84,6 +105,8 @@ quartodoc:
         - utils.date_range
         - utils.string_to_date_range
         - utils.gpd_to_json
+        - utils.tile_epsg
+        - utils.aoi_id_key
         - utils.decibel_to_linear
         - utils.linear_to_decibel
     - title: "Visualization"
