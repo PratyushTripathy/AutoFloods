@@ -1912,10 +1912,7 @@ class flood_mapper():
             slope = None
             if self.detector.requires_slope_mask:
                 slope_path = os.path.join(self.slope_dir, SLOPE_OUTFILE).replace('_id.nc', f'_{aoi_id}.nc')
-                sl = xr.load_dataarray(slope_path, engine='rasterio').rio.write_crs(grid.crs)
-                sl = sl.rio.reproject_match(base, resampling=Resampling.nearest)
-                slope = np.asarray(sl.values)[0]
-                del sl
+                slope = streaming.load_slope_on_grid(slope_path, grid)
 
             # ---- per-date loop ----
             rows, done = [], {}
@@ -2155,7 +2152,9 @@ class flood_mapper():
         self.scene_count = dict()
 
         for id in tqdm(self._wet_scene_valid_count_by_aoi, desc='Computing valid-observation-count raster', disable=None):
-            if id in self.wet_scene_paths and len(self.wet_scene_paths[id]) > 0: # process only if there is a wet scene (throws error otherwise)
+            has_scenes = (id in self.wet_scene_paths and len(self.wet_scene_paths[id]) > 0) or \
+                         (id in getattr(self, 'flood_dict', {}) and len(self.flood_dict[id]) > 0)
+            if has_scenes:  # process only if there is a wet scene (throws error otherwise)
                 self.scene_count[id] = xr.DataArray(
                     self._wet_scene_valid_count_by_aoi[id],
                     dims=self.mean_std_by_aoi[id].dims[1:],

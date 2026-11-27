@@ -111,6 +111,34 @@ def load_baseline(path, grid):
     return da.rio.write_crs(grid.crs)
 
 
+def load_slope_on_grid(path, grid):
+    """Read a slope raster as a 2D float32 array on `grid`. If the file is
+    already on the grid (same CRS, transform and shape) it is read as-is;
+    otherwise it is warped with nearest neighbour through WarpedVRT, the
+    same exact-transform warp the composite uses. Reading through
+    rasterio (not xr.load_dataarray's rasterio engine) keeps the file's own
+    geotransform, which is what a slope raster written by export_xarray
+    carries; a half-pixel coordinate shift here would move the slope mask
+    by one pixel relative to the class rasters."""
+    import rasterio
+    from rasterio.crs import CRS
+    from .sources.composite import warp_file_to_grid
+    with rasterio.open(path) as s:
+        same = (s.width, s.height) == (grid.width, grid.height) and s.transform == grid.transform \
+            and s.crs is not None and CRS.from_user_input(s.crs) == CRS.from_user_input(grid.crs)
+        if same:
+            a = s.read(1).astype('float32')
+            if s.nodata is not None and not np.isnan(s.nodata):
+                a[a == s.nodata] = np.nan
+            return a
+    out = np.full(grid.shape, np.nan, dtype='float32')
+    placed = warp_file_to_grid(path, grid)
+    if placed is not None:
+        r0, c0, arr = placed
+        out[r0:r0 + arr.shape[0], c0:c0 + arr.shape[1]] = arr
+    return out
+
+
 def classify_and_write(detector, baseline, vv_db, vh_db, grid, slope, slope_thd, out_path, tags,
                        min_coverage=DEFAULT_MIN_COVERAGE):
     """Classify one date on the grid, apply the slope rule, and write the
