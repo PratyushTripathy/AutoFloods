@@ -47,6 +47,32 @@ _NORTHERN_MGRS_BANDS = set('NPQRSTUVWX')
 _SOUTHERN_MGRS_BANDS = set('CDEFGHJKLM')
 
 
+def aoi_id_key(value):
+    """Normalise an AOI id read from a grid file or JSON cache: ints stay
+    ints (also when stored as '318'), anything else stays a string (e.g.
+    an MGRS label '45RVK'). flood_mapper keys every per-AOI dict by this."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def tile_epsg(row):
+    """UTM EPSG string for one grid row: the explicit `epsg` column when
+    present and set, else resolved from the `zone` label via zone_to_epsg."""
+    epsg = row.get('epsg') if hasattr(row, 'get') else None
+    if epsg is not None and epsg == epsg:
+        return f'EPSG:{int(epsg)}'
+    return zone_to_epsg(row['zone'])
+
+
+def _zone_from_row(row):
+    """Zone label for a row without a `zone` column: from `epsg` and the
+    polygon centroid latitude."""
+    from .. import grid as _grid
+    return _grid._zone_label(int(row['epsg']), row.geometry.centroid.y)
+
+
 def zone_to_epsg(zone):
     """
     Resolve a grid_shapefile `zone` string (UTM zone number + MGRS
@@ -227,15 +253,17 @@ def string_to_date_range(start, end):
     December correctly (end_month % 12 + 1 wraps to January of the next
     calendar year to compute the day count, not the returned date itself).
     """
-    start_year, start_month = start.split('/')
-    end_year, end_month = end.split('/')
+    def _parse(s, is_end):
+        parts = str(s).replace('-', '/').split('/')
+        if len(parts) == 3:                       # day resolution: 'YYYY/MM/DD' or 'YYYY-MM-DD'
+            return datetime.date(int(parts[0]), int(parts[1]), int(parts[2]))
+        year, month = int(parts[0]), int(parts[1])   # month resolution: whole month
+        if not is_end:
+            return datetime.date(year, month, 1)
+        last = 31 if month == 12 else (datetime.date(year, month + 1, 1) - datetime.timedelta(days=1)).day
+        return datetime.date(year, month, last)
 
-    delta_days_end = (datetime.date(int(end_year), int(end_month) % 12 + 1, 1) - datetime.timedelta(days=1)).day
-
-    return (
-        datetime.datetime.strptime(f'01/{start_month}/{start_year}', '%d/%m/%Y').date(),
-        datetime.datetime.strptime(f'{delta_days_end:02d}/{end_month}/{end_year}', '%d/%m/%Y').date()
-    )
+    return (_parse(start, False), _parse(end, True))
 
 # define a function to get bounding box as json from a shapefile using GeoPandas
 def gpd_to_json(id_list, infile, separate=True, id_key='ID', zone_key='zone', buffer=None):
@@ -278,14 +306,14 @@ def gpd_to_json(id_list, infile, separate=True, id_key='ID', zone_key='zone', bu
     # if buffer parameter is passed, reproject to local, then buffer and preproject back to wgs84
     # this is the case only for downloading DEM because we need slope for a slightly bigger region to run kernel
     if buffer:
-        tile_utm_zone = zone_to_epsg(gdf['zone'].values[0])
+        tile_utm_zone = tile_epsg(gdf.iloc[0])
         gdf = gdf.to_crs(tile_utm_zone)
         gdf['geometry'] = gdf.buffer(buffer).to_crs('EPSG:4326')
     
     # extract bounding box of each of the filtered polygons
     if separate == True:
         gdf_bbox = [
-            (row[id_key], row[zone_key], row.geometry.bounds)
+            (row[id_key], row[zone_key] if zone_key in gdf.columns else _zone_from_row(row), row.geometry.bounds)
             for idx, row in gdf.iterrows()
                    ]
 
@@ -382,7 +410,7 @@ def seggregate_sentinel_search(aoi_list, search_items):
         # to do (see flood_mapper.generate_dry_date_ranges). pd.concat([])
         # below would raise "No objects to concatenate" on an empty list;
         # every AOI simply maps to zero intersecting scenes instead.
-        empty_aoi_scene_dict = {int(row['ID']): [] for _, row in aoi_footprints.iterrows()}
+        empty_aoi_scene_dict = {aoi_id_key(row['ID']): [] for _, row in aoi_footprints.iterrows()}
         return empty_aoi_scene_dict, {}
 
     # create GDF from the stac items list
@@ -398,7 +426,7 @@ def seggregate_sentinel_search(aoi_list, search_items):
 
         # Converting key to int because JSON export causes problems
         # with numpy integer data types while exporting json.
-        aoi_scene_dict[int(row['ID'])] = [item.id for item in search_items[1] if item.id in intersecting_s1scene_ids]
+        aoi_scene_dict[aoi_id_key(row['ID'])] = [item.id for item in search_items[1] if item.id in intersecting_s1scene_ids]
 
     # loop through scenes IDs to find intersecting AOI polygons
     for idx, row in s1_footprints.iterrows():
@@ -406,7 +434,7 @@ def seggregate_sentinel_search(aoi_list, search_items):
 
         # Converting items to int inside list comprehension because JSON export causes problems
         # with numpy integer data types while exporting json.
-        scene_aoi_dict[row['ID']] = [int(item) for item in list(intersecting_aoi_ids)]
+        scene_aoi_dict[row['ID']] = [aoi_id_key(item) for item in list(intersecting_aoi_ids)]
 
     return aoi_scene_dict, scene_aoi_dict
 

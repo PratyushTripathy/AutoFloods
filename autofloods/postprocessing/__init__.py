@@ -179,7 +179,7 @@ def flood_duration_count(stacked_flood_data):
 
     return max_durations, unique_event_counts
 
-def aggregate_monthly(infile, outfile=None):
+def aggregate_monthly(infile, outfile=None, flood_classes=(CLASS_BOTH,)):
     """
     Collapse a per-date flood-classification stack (from
     flood_mapper.merge_floods_by_date(), one band per observed date) into
@@ -236,7 +236,7 @@ def aggregate_monthly(infile, outfile=None):
                 valid_count = np.zeros((height, width), dtype=np.uint16)
                 for band_index in selected_band_indices:
                     band_arr = src.read(band_index)
-                    combined_band += (band_arr == CLASS_BOTH).astype(np.uint8)  # count dates classified as flood (both bands)
+                    combined_band += np.isin(band_arr, list(flood_classes)).astype(np.uint8)  # count dates in the flood definition
                     valid_count += (~np.isnan(band_arr)).astype(np.uint16)
 
                 # A pixel with zero valid (non-NaN) observations across

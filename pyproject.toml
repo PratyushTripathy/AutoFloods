@@ -60,5 +60,8 @@ Repository = "https://github.com/PratyushTripathy/AutoFloods"
 [tool.setuptools.packages.find]
 include = ["autofloods*"]
 
+[project.scripts]
+autofloods-campaign = "autofloods.campaign:main"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

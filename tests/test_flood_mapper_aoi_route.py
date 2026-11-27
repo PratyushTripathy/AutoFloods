@@ -33,6 +33,16 @@ from autofloods.sources import MPCSource, OPERASource
 # square that covers most of the Figure 2 (Kosi basin) footprint.
 LISTING_AOI = box(86.1, 25.4, 86.9, 26.1)
 
+# Exact Sentinel-2 footprint of 45RVJ (EPSG:32645), the shape the Element 84
+# STAC returns; stubbed so the default s2_mgrs mode needs no network here.
+_S2_45RVJ = dict(tile_id='45RVJ', epsg=32645, left=399960.0, top=2900040.0, right=509760.0, bottom=2790240.0, res=10.0)
+
+
+@pytest.fixture(autouse=True)
+def _stub_s2_catalog(monkeypatch):
+    from autofloods import grid as gridmod
+    monkeypatch.setattr(gridmod, 's2_mgrs_tiles', lambda bbox, stac_url=None: [_S2_45RVJ])
+
 
 def _listing_kwargs(tmp_path, **overrides):
     kwargs = dict(
@@ -60,7 +70,8 @@ class TestPublishedListingAOIRoute:
 
         grid = gpd.read_file(grid_path)
         assert len(grid) == 1
-        assert grid.loc[0, 'mgrs_tile'] == '45RVJ'
+        assert grid.loc[0, 'tile_id'] == '45RVJ'
+        assert int(grid.loc[0, 'epsg']) == 32645
         assert grid.loc[0, 'dry_month'] == '04,05'
         assert fm.selected_grid_id == [1]
 
@@ -70,22 +81,20 @@ class TestPublishedListingAOIRoute:
 
 
 class TestGridModeDefaulting:
-    """grid_mode=None resolves from the source type: 'mgrs' for an
-    OPERASource (OPERA RTC-S1 is natively MGRS-tiled), 'utm_fishnet'
-    otherwise. The two modes leave different fingerprints in the written
-    grid -- only MGRS mode adds an 'mgrs_tile' column -- which is what
-    these assertions read."""
+    """grid_mode=None resolves from the source type: 's2_mgrs' for an
+    OPERASource (OPERA RTC-S1 is natively MGRS-tiled), 'fishnet'
+    otherwise. The modes leave different fingerprints in the written
+    grid's tile_id column (MGRS label vs 'fishnet_<zone>_<i>_<j>')."""
 
     def test_opera_source_defaults_to_mgrs(self, tmp_path):
         fm = autofloods.flood_mapper(**_listing_kwargs(tmp_path, source=OPERASource()))
         grid = gpd.read_file(fm.grid_shapefile_path)
-        assert 'mgrs_tile' in grid.columns
-        assert grid['mgrs_tile'].tolist() == ['45RVJ']
+        assert grid['tile_id'].tolist() == ['45RVJ']
 
-    def test_non_opera_source_defaults_to_utm_fishnet(self, tmp_path):
+    def test_non_opera_source_defaults_to_fishnet(self, tmp_path):
         fm = autofloods.flood_mapper(**_listing_kwargs(tmp_path, source=MPCSource()))
         grid = gpd.read_file(fm.grid_shapefile_path)
-        assert 'mgrs_tile' not in grid.columns
+        assert grid['tile_id'].str.startswith('fishnet_').all()
         # a 100 km UTM fishnet over the same 0.8 x 0.7 degree box: still a
         # single zone-45R tile, just not MGRS-aligned
         assert len(grid) >= 1
@@ -94,6 +103,6 @@ class TestGridModeDefaulting:
 
     def test_explicit_grid_mode_overrides_the_default(self, tmp_path):
         fm = autofloods.flood_mapper(
-            **_listing_kwargs(tmp_path, source=OPERASource(), grid_mode='utm_fishnet'))
+            **_listing_kwargs(tmp_path, source=OPERASource(), grid_mode='fishnet'))
         grid = gpd.read_file(fm.grid_shapefile_path)
-        assert 'mgrs_tile' not in grid.columns
+        assert grid['tile_id'].str.startswith('fishnet_').all()

@@ -74,6 +74,7 @@ def run_one_aoi(cfg, aoi_id):
         detector=build_detector(cfg),
         output_dir=output_dir,
         cell_size=cfg.get('cell_size', 30),
+        cache_scenes=cfg.get('read', {}).get('cache_scenes', cfg.get('streaming', {}).get('cache_scenes', False)),
     )
 
     print(f'[{aoi_id}] output_dir: {fm.output_dir}', flush=True)
@@ -97,38 +98,47 @@ def run_one_aoi(cfg, aoi_id):
     fm.generate_dry_date_ranges()
     fm.get_s1_items(dry_wet='dry')
     print(f'[{aoi_id}] dry scenes: {len(fm.dry_aoi_scene_dict.get(aoi_id, []))}', flush=True)
-    fm.read_scenes(dry_wet='dry', overview_level=overview_level, max_workers=max_workers)
-    fm.generate_mean_std_by_aoi(reproject_max_workers=reproject_max_workers,
-                                min_n=dates_cfg.get('min_dry_dates', None))
-    print(f'[{aoi_id}] mean/std computed', flush=True)
-
-    fm.prepare_slope(
-        dem_overview=slope_cfg.get('dem_overview', 1),
-        buffer=slope_cfg.get('buffer', 500),
-        max_workers=slope_cfg.get('max_workers', None),
-    )
-    print(f'[{aoi_id}] slope computed', flush=True)
-
-    fm.prepare_wet_scenes(overview_level=overview_level, max_workers=max_workers,
-                           reproject_max_workers=reproject_max_workers)
-    print(f'[{aoi_id}] wet scenes: {sum(len(v) for v in fm.wet_scene_paths.values())}', flush=True)
-
-    # slope_thd is the current config key (flat absolute per-pixel
-    # slope cutoff in degrees -- see flood_mapper.map_floods()'s
-    # docstring for why it's no longer called rel_slope_thd). Existing
-    # configs (e.g. every scripts/configs/bihar_opera/*.yaml) still use
-    # the old rel_slope_thd key -- read as a fallback here, passed
-    # through as slope_thd= (not rel_slope_thd=) so a real batch run
-    # over ~200 such configs doesn't spam a DeprecationWarning per tile;
-    # that warning is for direct Python API callers passing the old
-    # kwarg by hand, not this config-key compatibility mapping.
     slope_thd = detection_cfg.get('slope_thd', detection_cfg.get('rel_slope_thd', 15))
-    fm.map_floods(
-        vv_thd=detection_cfg.get('vv_thd', None),  # None -> the detector's default (-2.5)
-        vh_thd=detection_cfg.get('vh_thd', None),
-        slope_thd=slope_thd,
-        export_vector=False, export_maps=False,
-    )
+    streaming_cfg = cfg.get('streaming', {})
+    if not cfg.get('read', {}).get('cache_scenes', streaming_cfg.get('cache_scenes', False)):
+        # Default since 0.1.0a29: stream each date straight to a per-date class
+        # raster; no per-scene cache is written. cache_scenes: true restores the
+        # previous read/prepare/map path below.
+        fm.get_s1_items(dry_wet='wet')
+        if fm.detector.requires_slope_mask:
+            fm.prepare_slope(dem_overview=slope_cfg.get('dem_overview', 1), buffer=slope_cfg.get('buffer', 500),
+                             max_workers=slope_cfg.get('max_workers', None))
+            print(f'[{aoi_id}] slope computed', flush=True)
+        from autofloods import streaming as _streaming
+        try:
+            outcome = fm.run_streaming(
+                vv_thd=detection_cfg.get('vv_thd', None), vh_thd=detection_cfg.get('vh_thd', None), slope_thd=slope_thd,
+                min_n=dates_cfg.get('min_dry_dates', None), min_coverage=streaming_cfg.get('min_coverage', None),
+                min_dry_dates=dates_cfg.get('min_dry_dates_per_tile', None))
+        except _streaming.NoDryDataError as e:
+            print(f'[{aoi_id}] NODATA: {e}', flush=True)
+            return
+        print(f'[{aoi_id}] streamed {outcome[aoi_id]["n_dates_written"]} date(s), skipped {outcome[aoi_id]["n_dates_skipped"]}', flush=True)
+    else:
+        fm.read_scenes(dry_wet='dry', overview_level=overview_level, max_workers=max_workers)
+        fm.generate_mean_std_by_aoi(reproject_max_workers=reproject_max_workers,
+                                    min_n=dates_cfg.get('min_dry_dates', None))
+        print(f'[{aoi_id}] mean/std computed', flush=True)
+        fm.prepare_slope(
+            dem_overview=slope_cfg.get('dem_overview', 1),
+            buffer=slope_cfg.get('buffer', 500),
+            max_workers=slope_cfg.get('max_workers', None),
+        )
+        print(f'[{aoi_id}] slope computed', flush=True)
+        fm.prepare_wet_scenes(overview_level=overview_level, max_workers=max_workers,
+                               reproject_max_workers=reproject_max_workers)
+        print(f'[{aoi_id}] wet scenes: {sum(len(v) for v in fm.wet_scene_paths.values())}', flush=True)
+        fm.map_floods(
+            vv_thd=detection_cfg.get('vv_thd', None),  # None -> the detector's default (-2.5)
+            vh_thd=detection_cfg.get('vh_thd', None),
+            slope_thd=slope_thd,
+            export_vector=False, export_maps=False,
+        )
     fm.merge_floods_by_date(export_raster=True)
     fm.generate_number_of_scenes(export_raster=True)
     fm.monthly_sum()

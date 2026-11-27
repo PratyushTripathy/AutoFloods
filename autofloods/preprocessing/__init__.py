@@ -6,7 +6,7 @@ import geopandas as gpd
 import xarray as xr
 import numpy as np
 import xrspatial
-from ..utils import linear_to_decibel, zone_to_epsg
+from ..utils import linear_to_decibel, zone_to_epsg, tile_epsg
 import concurrent.futures
 import gc
 import itertools
@@ -26,7 +26,7 @@ _DEFAULT_MAX_WORKERS = 2
 
 
 # define a function to read VV and VH tif files from the cloud and store all images in memory
-def tile_target_grid(grid_shapefile_path, aoi_id, cell_size=30):
+def tile_target_grid(grid_shapefile_path, aoi_id, cell_size=30, id_col='ID'):
     """
     The fixed per-tile output grid clip_xarray_using_id() resamples onto,
     as an autofloods.sources.composite.TargetGrid: the AOI polygon's
@@ -38,7 +38,7 @@ def tile_target_grid(grid_shapefile_path, aoi_id, cell_size=30):
     """
     from ..sources.composite import TargetGrid
     gdf = gpd.read_file(grid_shapefile_path)
-    row = gdf.loc[gdf['ID'].isin([aoi_id])]
+    row = gdf.loc[gdf[id_col].isin([aoi_id])]
     if len(row) != 1:
         raise ValueError(f'AOI {aoi_id!r} not found exactly once in {grid_shapefile_path}')
     cols = ('epsg', 'left', 'top', 'right', 'bottom')
@@ -46,7 +46,7 @@ def tile_target_grid(grid_shapefile_path, aoi_id, cell_size=30):
         r = row.iloc[0]
         return TargetGrid.from_bounds(f'EPSG:{int(r.epsg)}', float(r.left), float(r.bottom),
                                       float(r.right), float(r.top), float(cell_size))
-    tile_utm_zone = zone_to_epsg(row['zone'].values[0])
+    tile_utm_zone = tile_epsg(row.iloc[0])
     x_min, y_min, x_max, y_max = row.to_crs(tile_utm_zone).total_bounds
     return TargetGrid.from_bounds(tile_utm_zone, x_min, y_min, x_max, y_max, float(cell_size))
 
@@ -143,7 +143,7 @@ def reproject_clip_stac(reprojected_dict, aoi_scene_dict, grid_shapefile_path, i
     gdf = gdf.loc[gdf['ID'].isin([id])]
 
     # extract the UTM zone from the tile, reproject the GDF to UTM
-    tile_utm_zone = zone_to_epsg(gdf['zone'].values[0])
+    tile_utm_zone = tile_epsg(gdf.iloc[0])
     gdf = gdf.to_crs(tile_utm_zone)
 
     def _reproject_clip_one(stac_id):
@@ -566,7 +566,7 @@ def clip_xarray_using_id(data_xarray, grid_shapefile_path, aoi_id, ref_xarray, b
     # extract target extent from the grid polygon
     gdf = gpd.read_file(grid_shapefile_path)
     gdf = gdf.loc[gdf['ID'].isin([aoi_id])]
-    tile_utm_zone = zone_to_epsg(gdf['zone'].values[0])
+    tile_utm_zone = tile_epsg(gdf.iloc[0])
     gdf = gdf.to_crs(tile_utm_zone)
 
     # perform buffer if required (for slope smoothing using kernel)

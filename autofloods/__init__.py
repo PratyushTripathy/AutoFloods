@@ -171,14 +171,14 @@ class flood_mapper():
                                           `resources_base/generated_grid.gpkg` and used as if it
                                           had been passed via `grid_shapefile`.
         grid_mode                       : str, optional
-                                          'mgrs' or 'utm_fishnet', passed to generate_grid when
-                                          `aoi` is given. Defaults to 'mgrs' if `source` is an
+                                          's2_mgrs', 'fishnet' or 'mgrs_approx', passed to generate_grid when
+                                          `aoi` is given. Defaults to 's2_mgrs' if `source` is an
                                           OPERASource (OPERA RTC-S1 is natively MGRS-tiled),
-                                          otherwise 'utm_fishnet'.
+                                          otherwise 'fishnet'.
         grid_tile_size_km               : float, optional
-                                          Tile size for grid_mode='utm_fishnet', passed to
+                                          Tile size for grid_mode='fishnet', passed to
                                           generate_grid when `aoi` is given. Ignored for
-                                          grid_mode='mgrs' (always 100km).
+                                          the MGRS modes (always 100km).
         grid_dry_months                 : str, optional
                                           Dry-season months (e.g. "04,05") stamped into every
                                           generated tile's `dry_date_col`, passed to
@@ -294,7 +294,7 @@ class flood_mapper():
                     "grid_dry_months='04,05')."
                 )
             resolved_mode = grid_mode if grid_mode is not None else (
-                'mgrs' if isinstance(self.source, sources.OPERASource) else 'utm_fishnet'
+                's2_mgrs' if isinstance(self.source, sources.OPERASource) else 'fishnet'
             )
             generated_grid_path = os.path.join(self.resources_base, 'generated_grid.gpkg')
             generated_grid = grid.generate_grid(
@@ -447,7 +447,9 @@ class flood_mapper():
         self.dry_months = {
             key: sorted([
                 int(item)
-                for item in self.dry_months[key].split(',')
+                for item in (self.dry_months[key].split('-')[0].split('/')[0:1] + self.dry_months[key].split('-')[1].split('/')[0:1]
+                             if '-' in self.dry_months[key] and '/' in self.dry_months[key]
+                             else self.dry_months[key].split(','))
                 ])
             for key in self.dry_months.keys()
         }
@@ -636,7 +638,7 @@ class flood_mapper():
                 final_json_data = {**old_content, **aoi_scene_dict}
 
         # sort the dictionaries and the json files
-        final_json_data = {int(key): final_json_data[key] for key in final_json_data.keys()}
+        final_json_data = {utils.aoi_id_key(key): final_json_data[key] for key in final_json_data.keys()}
         final_json_data = {key: sorted(final_json_data[key]) for key in sorted(final_json_data)}
 
         with open(aoi_scene_json_file, 'w') as f:
@@ -913,8 +915,8 @@ class flood_mapper():
         def _dry_gdf_and_zone(aoi_id):
             if aoi_id not in _dry_gdf_cache:
                 gdf = gpd.read_file(self.grid_shapefile_path)
-                gdf = gdf.loc[gdf['ID'].isin([aoi_id])]
-                tile_utm_zone = autofloods.utils.zone_to_epsg(gdf['zone'].values[0])
+                gdf = gdf.loc[gdf[self.id_key].isin([aoi_id])]
+                tile_utm_zone = autofloods.utils.tile_epsg(gdf.iloc[0])
                 gdf = gdf.to_crs(tile_utm_zone)
                 _dry_gdf_cache[aoi_id] = (gdf, tile_utm_zone)
             return _dry_gdf_cache[aoi_id]
@@ -1241,14 +1243,29 @@ class flood_mapper():
         # Read the mean and std stacked raster if already processed
         # and save in the existing self.mean_std_by_aoi dictionary
         for id in self.already_processed_aoi_ids:
-            if not int(id) in self.mean_std_by_aoi.keys():
+            key = utils.aoi_id_key(id)
+            if not key in self.mean_std_by_aoi.keys():
                 infile = self.nc_outfile.replace('_id_', f'_{id}_')
                 try:
-                    self.mean_std_by_aoi[int(id)] = xr.load_dataarray(infile)
-                    self.mean_std_by_aoi[int(id)] = self.mean_std_by_aoi[int(id)].where(self.mean_std_by_aoi[int(id)] != 3.4028234663852886e+38, np.nan)
+                    self.mean_std_by_aoi[key] = xr.load_dataarray(infile)
+                    self.mean_std_by_aoi[key] = self.mean_std_by_aoi[key].where(self.mean_std_by_aoi[key] != 3.4028234663852886e+38, np.nan)
                     print(f'Previously processed {infile} read successfully!')
                 except:
                     print(f'{infile} present in JSON as processed but .nc file is missing.')
+
+    def _slope_reference(self, id):
+        """Reference DataArray the slope is regridded onto: the cached
+        dry-season baseline when one is in memory (cached pipeline), else
+        an empty array on the tile's target grid (streaming pipeline, where
+        no baseline exists yet when prepare_slope() runs). Both are the same
+        grid: tile bounds at cell_size in the tile's UTM zone."""
+        cached = getattr(self, 'mean_std_by_aoi', {})
+        if id in cached:
+            return cached[id]
+        from .preprocessing import tile_target_grid
+        from .sources.composite import composite_to_dataarray
+        grid = tile_target_grid(self.grid_shapefile_path, id, cell_size=self.cell_size, id_col=self.id_key)
+        return composite_to_dataarray(np.zeros((grid.height, grid.width), 'float32'), grid)
 
     def prepare_slope(self, dem_overview=1, nodata=0.0, buffer=500, max_workers=None):
         """
@@ -1320,7 +1337,7 @@ class flood_mapper():
                     dem_xarray=dem_merged_xarray,
                     grid_shapefile_path=self.grid_shapefile_path,
                     aoi_id=id,
-                    ref_xarray=self.mean_std_by_aoi[id],
+                    ref_xarray=self._slope_reference(id),
                     buffer=buffer,
                     nodata=nodata,
                     cell_size=self.cell_size,
@@ -1332,7 +1349,7 @@ class flood_mapper():
                     data_xarray=self.slope[id],
                     grid_shapefile_path=self.grid_shapefile_path,
                     aoi_id=id,
-                    ref_xarray=self.mean_std_by_aoi[id],
+                    ref_xarray=self._slope_reference(id),
                     buffer=None,
                     slope=True,
                     cell_size=self.cell_size,
@@ -1874,7 +1891,7 @@ class flood_mapper():
         self.streaming_outcome = {}
 
         for aoi_id in self.selected_grid_id:
-            grid = tile_target_grid(self.grid_shapefile_path, aoi_id, cell_size=self.cell_size)
+            grid = tile_target_grid(self.grid_shapefile_path, aoi_id, cell_size=self.cell_size, id_col=self.id_key)
             prep_path = os.path.join(self.output_base, f'prep_{aoi_id}.json')
             dates_csv = os.path.join(flood_raster_dir, f'dates_{aoi_id}.csv')
             n_dry = len(self.dry_aoi_scene_dict.get(aoi_id, []))
@@ -2199,7 +2216,7 @@ class flood_mapper():
         """
         # Define the correct projection
         gdf = gpd.read_file(self.grid_shapefile_path)
-        new_crs = utils.zone_to_epsg(gdf.loc[gdf.ID == tile_id].zone.values[0])
+        new_crs = utils.tile_epsg(gdf.loc[gdf[self.id_key] == tile_id].iloc[0])
 
         # Open the input GeoTIFF file and get its metadata. Since
         # export_xarray() started writing COGs (see autofloods.utils),
@@ -2213,7 +2230,7 @@ class flood_mapper():
             src.crs = new_crs
 
 
-    def monthly_sum(self):
+    def monthly_sum(self, flood_classes=(1,)):
         """
         Aggregate every AOI's per-date flood stack (merge_floods_by_date()'s
         output, self.flood_raster_dict) into a per-month flood-day-count
@@ -2234,7 +2251,7 @@ class flood_mapper():
             zero valid observations all month, not a false 0).
         """
         for id in tqdm(self.flood_raster_dict, desc='Aggregating monthly sums', disable=None):
-            autofloods.postprocessing.aggregate_monthly(self.flood_raster_dict[id])
+            autofloods.postprocessing.aggregate_monthly(self.flood_raster_dict[id], flood_classes=flood_classes)
 
         logger.info(f'Monthly aggregation complete for {len(self.flood_raster_dict)} AOI(s)')
 
