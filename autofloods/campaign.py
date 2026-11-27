@@ -35,7 +35,8 @@ CLI:
 
 The YAML config holds everything but grid/tile/year/out_root: `source`
 (type opera|mpc, download_workers), `detector`, `detection` (vv_thd,
-vh_thd, slope_thd), `dates` (dry_years_offset, wet_window as
+vh_thd, slope_thd), `slope_dir` (a shared slope cache, default
+<out_dir>/slope per tile-year), `dates` (dry_years_offset, wet_window as
 'MM/DD-MM/DD', min_dry_dates, min_n), `streaming` (min_coverage,
 cache_scenes), `postprocess` (flood_def, duration, smooth, polygonize,
 render). See run_tile_year() for how each key is applied.
@@ -89,7 +90,7 @@ def run_tile_year(grid, tile, year, config, out_root, id_col='ID'):
     fm = autofloods.flood_mapper(
         grid_shapefile=grid, grid_id_list=[tile_key], id_col=id_col, dry_date_col=dates.get('dry_date_col', 'dry_month'),
         dry_years=[year + dry_offset, year + dry_offset], wet_duration=wet_duration, source=source, detector=detector,
-        output_dir=out_dir, slope_dir=os.path.join(out_dir, 'slope'), cell_size=int(cfg.get('cell_size', 30)),
+        output_dir=out_dir, slope_dir=cfg.get('slope_dir') or os.path.join(out_dir, 'slope'), cell_size=int(cfg.get('cell_size', 30)),
         cache_scenes=bool(strm.get('cache_scenes', False)))
     if fm.is_fully_processed(tile_key):
         return {'tile': tile, 'year': year, 'status': 'done', 'note': 'already processed'}

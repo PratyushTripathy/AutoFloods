@@ -339,6 +339,17 @@ class TestCampaign:
         g = gpd.read_file(out); assert g['ID'].tolist() == ['45RVK'] and g.iloc[0].dry_month == '04,05'
         assert campaign.main(['status', '--out-root', str(tmp_path / 'o'), '--grid', out, '--years', '2020']) == 0
 
+    def test_shared_slope_dir_from_config(self, tmp_path, monkeypatch):
+        from autofloods import campaign
+        import yaml
+        grid_path, cfg_path = _synthetic_campaign(tmp_path, monkeypatch)
+        cfg = yaml.safe_load(open(cfg_path)); cfg['slope_dir'] = str(tmp_path / 'shared_slope'); yaml.safe_dump(cfg, open(cfg_path, 'w'))
+        out = campaign.run_tile_year(grid_path, 'T1', 2020, cfg_path, str(tmp_path / 'out'))
+        assert out['status'] == 'done'
+        assert os.path.exists(str(tmp_path / 'shared_slope' / 'slope_aoi_T1.nc'))
+        # flood_mapper always creates <out_dir>/slope, but nothing is written there
+        assert os.listdir(os.path.join(campaign.tile_year_dir(str(tmp_path / 'out'), 'T1', 2020), 'slope')) == []
+
     def test_flood_def_parsing(self):
         from autofloods.campaign import _flood_def
         assert _flood_def('1') == [1] and _flood_def('1|2|3') == [1, 2, 3] and _flood_def('2,1') == [1, 2]

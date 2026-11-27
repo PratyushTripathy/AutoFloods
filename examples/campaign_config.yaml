@@ -46,5 +46,6 @@ postprocess:
 slope:
   dem_overview: 0
   buffer: 500
+# slope_dir: resources/slope   # shared slope cache reused across years (default: <out_root>/<year>/tile<ID>/slope)
 
 cell_size: 30
