@@ -78,6 +78,13 @@ DEFAULT_MAX_WORKERS = 2
 
 
 # create a class object to bring together all the pieces
+def _json_default(o):
+    """json.dump fallback for numpy scalars (e.g. an int32 AOI id read from a GeoPackage)."""
+    if isinstance(o, np.generic):
+        return o.item()
+    raise TypeError(f'Object of type {type(o).__name__} is not JSON serializable')
+
+
 class flood_mapper():
     """
     Orchestrates the full Z-score SAR flood-mapping pipeline for one or
@@ -1903,12 +1910,12 @@ class flood_mapper():
                 outcome['status'] = f'nodata: only {n_dry} dry-season date(s) found (need {min_dry_dates})'
                 self.streaming_outcome[aoi_id] = outcome
                 with open(prep_path, 'w') as fh:
-                    json.dump(outcome, fh, indent=1)
+                    json.dump(outcome, fh, indent=1, default=_json_default)
                 logger.warning(f'AOI {aoi_id}: {outcome["status"]} -- tile-year is all nodata, not processed')
                 raise streaming.NoDryDataError(outcome['status'])
             outcome['status'] = 'ok'
             with open(prep_path, 'w') as fh:
-                json.dump(outcome, fh, indent=1)
+                json.dump(outcome, fh, indent=1, default=_json_default)
 
             # ---- baseline (streamed, one composite at a time) ----
             baseline_path = os.path.join(
@@ -1995,7 +2002,7 @@ class flood_mapper():
             outcome.update(n_dates_written=len(out), n_dates_skipped=n_skip)
             self.streaming_outcome[aoi_id] = outcome
             with open(prep_path, 'w') as fh:
-                json.dump(outcome, fh, indent=1)
+                json.dump(outcome, fh, indent=1, default=_json_default)
             logger.info(f'AOI {aoi_id}: streamed {len(out)} date(s), skipped {n_skip}')
         return self.streaming_outcome
 

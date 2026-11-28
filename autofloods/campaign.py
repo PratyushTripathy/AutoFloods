@@ -86,7 +86,8 @@ def run_tile_year(grid, tile, year, config, out_root, id_col='ID'):
     out_dir = tile_year_dir(out_root, tile, year)
     gdf = gpd.read_file(grid)
     key = gdf[id_col].iloc[0]
-    tile_key = type(key)(tile) if not isinstance(key, str) else str(tile)
+    from autofloods.utils import aoi_id_key
+    tile_key = aoi_id_key(tile) if not isinstance(key, str) else str(tile)   # native Python int or str
     fm = autofloods.flood_mapper(
         grid_shapefile=grid, grid_id_list=[tile_key], id_col=id_col, dry_date_col=dates.get('dry_date_col', 'dry_month'),
         dry_years=[year + dry_offset, year + dry_offset], wet_duration=wet_duration, source=source, detector=detector,

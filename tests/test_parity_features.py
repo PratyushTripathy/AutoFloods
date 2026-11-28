@@ -350,6 +350,24 @@ class TestCampaign:
         # flood_mapper always creates <out_dir>/slope, but nothing is written there
         assert os.listdir(os.path.join(campaign.tile_year_dir(str(tmp_path / 'out'), 'T1', 2020), 'slope')) == []
 
+    def test_int32_grid_ids_serialize(self, tmp_path, monkeypatch):
+        """A GeoPackage int32 ID column (resources/india_utm_fishnet_buffer.gpkg) must not break the prep JSON."""
+        from autofloods import campaign
+        import geopandas as gpd
+        grid_path, cfg_path = _synthetic_campaign(tmp_path, monkeypatch)
+        g = gpd.read_file(grid_path); g['ID'] = np.array([7], dtype='int32'); g.to_file(grid_path)
+        monkeypatch.setattr(utils, 'seggregate_sentinel_search',
+                            lambda aoi_list, search_items: ({7: [i.id for i in search_items[1]]}, {i.id: [7] for i in search_items[1]}))
+        orig = autofloods.flood_mapper.prepare_slope
+        def fake_prepare_slope(self, **kw):
+            orig(self, **kw)
+            os.rename(os.path.join(self.slope_dir, 'slope_aoi_T1.nc'), os.path.join(self.slope_dir, 'slope_aoi_7.nc'))
+        monkeypatch.setattr(autofloods.flood_mapper, 'prepare_slope', fake_prepare_slope)
+        out = campaign.run_tile_year(grid_path, 7, 2020, cfg_path, str(tmp_path / 'out'))
+        assert out['status'] == 'done' and out['n_dates_written'] == 3
+        prep = json.load(open(os.path.join(campaign.tile_year_dir(str(tmp_path / 'out'), 7, 2020), 'prep_7.json')))
+        assert prep['aoi_id'] == 7
+
     def test_flood_def_parsing(self):
         from autofloods.campaign import _flood_def
         assert _flood_def('1') == [1] and _flood_def('1|2|3') == [1, 2, 3] and _flood_def('2,1') == [1, 2]
