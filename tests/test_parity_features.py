@@ -126,6 +126,23 @@ class TestSlopeReference:
         assert fm._slope_reference('T1') == 'sentinel'
 
 
+class TestLegacySlopeFile:
+    def test_crs_less_slope_file_is_read_on_the_tile_crs(self, tmp_path):
+        """resources/slope/*.nc from older releases carry no CRS (utils.export_xarray wrote none);
+        the streaming loader assumes the tile grid CRS instead of raising CRSError."""
+        from autofloods import streaming
+        grid = TargetGrid('EPSG:32645', 400000.0, 2800000.0, 30.0, 10, 10)
+        arr = np.arange(100, dtype='float32').reshape(10, 10)
+        p = str(tmp_path / 'legacy_slope.tif')
+        with rasterio.open(p, 'w', driver='GTiff', height=10, width=10, count=1, dtype='float32',
+                           transform=from_origin(400000.0, 2800000.0, 30.0, 30.0)) as d:   # no crs=
+            d.write(arr, 1)
+        with rasterio.open(p) as s:
+            assert s.crs is None
+        out = streaming.load_slope_on_grid(p, grid)
+        assert out.shape == (10, 10) and np.allclose(out, arr)
+
+
 # ----------------------------------------------------------------- date windows
 class TestDayResolutionWindows:
     def test_month_and_day_forms(self):
@@ -367,6 +384,26 @@ class TestCampaign:
         assert out['status'] == 'done' and out['n_dates_written'] == 3
         prep = json.load(open(os.path.join(campaign.tile_year_dir(str(tmp_path / 'out'), 7, 2020), 'prep_7.json')))
         assert prep['aoi_id'] == 7
+
+    def test_resume_with_existing_baseline_is_not_nodata(self, tmp_path, monkeypatch):
+        """Bihar reprocessing bug: a retry of a tile-year whose baseline file already exists
+        skipped the dry search, saw 0 dry dates and was recorded as nodata."""
+        from autofloods import campaign
+        import shutil
+        grid_path, cfg_path = _synthetic_campaign(tmp_path, monkeypatch)
+        out_root = str(tmp_path / 'out')
+        assert campaign.run_tile_year(grid_path, 'T1', 2020, cfg_path, out_root)['status'] == 'done'
+        d = campaign.tile_year_dir(out_root, 'T1', 2020)
+        shutil.rmtree(os.path.join(d, 'flood_raster'))          # simulate a crash after the baseline step
+        assert os.path.exists(os.path.join(d, 'mean_std', '2020_2020_aoi_T1_vv_vh_mean_std.nc'))
+        # the dry search is skipped on resume: make the stubbed search return nothing for the dry window
+        from autofloods.sources import opera
+        real = opera.OPERASource.search_sentinel1
+        monkeypatch.setattr(opera.OPERASource, 'search_sentinel1',
+                            lambda self, bbox, start_date, end_date: [] if start_date.month < 6 else real(self, bbox, start_date, end_date))
+        out = campaign.run_tile_year(grid_path, 'T1', 2020, cfg_path, out_root)
+        assert out['status'] == 'done' and out['n_dates_written'] == 3 and out['n_dry_dates'] == 3
+        assert json.load(open(os.path.join(d, '2020_2020_dry_aoi_scene.json')))['T1'] != []
 
     def test_flood_def_parsing(self):
         from autofloods.campaign import _flood_def

@@ -69,7 +69,7 @@ class TargetGrid:
         return cls(str(crs), float(left), float(top), float(res), width, height)
 
 
-def warp_file_to_grid(path, grid, band=1, resampling=Resampling.nearest):
+def warp_file_to_grid(path, grid, band=1, resampling=Resampling.nearest, src_crs=None):
     """
     Reproject band `band` of the raster at `path` onto `grid`, reading
     only the window the file overlaps. Returns (row0, col0, array) with
@@ -77,7 +77,10 @@ def warp_file_to_grid(path, grid, band=1, resampling=Resampling.nearest):
     or None when the file does not overlap the grid at all.
     """
     with rasterio.open(path) as src:
-        xmin, ymin, xmax, ymax = transform_bounds(src.crs, grid.crs, *src.bounds, densify_pts=21)
+        file_crs = src.crs if src.crs is not None else src_crs
+        if file_crs is None:
+            raise ValueError(f'{path} has no CRS and no src_crs was given')
+        xmin, ymin, xmax, ymax = transform_bounds(file_crs, grid.crs, *src.bounds, densify_pts=21)
         xmin, xmax = max(xmin, grid.left), min(xmax, grid.right)
         ymin, ymax = max(ymin, grid.bottom), min(ymax, grid.top)
         if xmin >= xmax or ymin >= ymax:
@@ -91,6 +94,8 @@ def warp_file_to_grid(path, grid, band=1, resampling=Resampling.nearest):
         window_transform = Affine(grid.res, 0.0, grid.left + c0 * grid.res,
                                   0.0, -grid.res, grid.top - r0 * grid.res)
         kwargs = {"src_nodata": src.nodata} if src.nodata is not None else {}
+        if src.crs is None:
+            kwargs['src_crs'] = file_crs
         with WarpedVRT(src, crs=grid.crs, transform=window_transform, width=c1 - c0, height=r1 - r0,
                        resampling=resampling, tolerance=WARP_TOLERANCE, nodata=np.nan,
                        dtype="float32", **kwargs) as vrt:

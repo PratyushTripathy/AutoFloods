@@ -131,8 +131,13 @@ def load_slope_on_grid(path, grid):
             if s.nodata is not None and not np.isnan(s.nodata):
                 a[a == s.nodata] = np.nan
             return a
+        if s.crs is None:
+            # Slope files written by utils.export_xarray before 0.1.0a29 carry no
+            # CRS. They were computed on the tile's own grid, so the tile CRS is
+            # the right assumption; their geotransform is used as stored.
+            logger.warning(f'{path} has no CRS; assuming the tile grid CRS {grid.crs} (legacy slope file)')
     out = np.full(grid.shape, np.nan, dtype='float32')
-    placed = warp_file_to_grid(path, grid)
+    placed = warp_file_to_grid(path, grid, src_crs=grid.crs)
     if placed is not None:
         r0, c0, arr = placed
         out[r0:r0 + arr.shape[0], c0:c0 + arr.shape[1]] = arr

@@ -634,9 +634,15 @@ class flood_mapper():
             with open(aoi_scene_json_file) as f:
                 old_content = json.load(f)
 
-                # remove IDs in the old_json that are in the current search (deleting duplicates)
-                for key in aoi_scene_dict.keys():
+                # remove IDs in the old_json that are in the current search (deleting duplicates).
+                # An EMPTY new list for an AOI that already has a persisted list is a
+                # resume (the search was skipped because its baseline exists), not a
+                # real 'no scenes' result: keep the old list in that case.
+                for key in list(aoi_scene_dict.keys()):
                     if str(key) in old_content.keys():
+                        if not aoi_scene_dict[key] and old_content[str(key)]:
+                            del aoi_scene_dict[key]
+                            continue
                         del old_content[str(key)]
                         skipped_ids.append(key)
 
@@ -1903,6 +1909,23 @@ class flood_mapper():
             dates_csv = os.path.join(flood_raster_dir, f'dates_{aoi_id}.csv')
             n_dry = len(self.dry_aoi_scene_dict.get(aoi_id, []))
             n_wet = len(self.wet_aoi_scene_dict.get(aoi_id, []))
+            baseline_path = os.path.join(
+                self.output_base, 'mean_std',
+                f'{min(self.dry_years)}_{max(self.dry_years)}_aoi_{aoi_id}_vv_vh_mean_std.nc')
+            if n_dry == 0 and os.path.exists(baseline_path) and not overwrite:
+                # Resume: the baseline is on disk, so get_s1_items() skipped the
+                # dry search for this AOI (already_processed_aoi_ids) and the
+                # in-memory dry list is empty. The baseline itself proves the dry
+                # dates existed; take their count from the previous prep file.
+                n_dry = None
+                if os.path.exists(prep_path):
+                    try:
+                        with open(prep_path) as fh:
+                            n_dry = json.load(fh).get('n_dry_dates')
+                    except (OSError, ValueError):
+                        n_dry = None
+                n_dry = int(n_dry) if n_dry else min_dry_dates
+                logger.info(f'AOI {aoi_id}: baseline exists, dry search skipped; n_dry_dates={n_dry} from the previous run')
             outcome = {'aoi_id': aoi_id, 'n_dry_dates': n_dry, 'n_wet_dates': n_wet,
                        'min_dry_dates': min_dry_dates, 'min_n': min_n, 'min_coverage': min_coverage,
                        'grid': dict(grid.__dict__)}
@@ -1918,9 +1941,6 @@ class flood_mapper():
                 json.dump(outcome, fh, indent=1, default=_json_default)
 
             # ---- baseline (streamed, one composite at a time) ----
-            baseline_path = os.path.join(
-                self.output_base, 'mean_std',
-                f'{min(self.dry_years)}_{max(self.dry_years)}_aoi_{aoi_id}_vv_vh_mean_std.nc')
             if os.path.exists(baseline_path) and not overwrite:
                 base = streaming.load_baseline(baseline_path, grid)
                 logger.info(f'AOI {aoi_id}: baseline reloaded from {baseline_path}')
