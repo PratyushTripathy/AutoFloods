@@ -6,6 +6,12 @@ See [Overview](index.qmd#installation) for installation instructions.
 
 ## Authentication
 
+`OPERASource` is the default source. It needs a free NASA Earthdata
+Login, set up once per machine with `autofloods-setup`; the
+[Earthdata access](earthdata-setup.qmd) page walks through it. Every
+OPERA run starts with a preflight check that stops with the setup steps
+if the login or `gdalbuildvrt` is missing.
+
 Credentials depend on which `STACSource` you use, and only one is needed:
 
 - **`MPCSource`** needs no credentials -- Planetary Computer data is

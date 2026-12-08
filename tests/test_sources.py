@@ -189,7 +189,8 @@ class TestOPERASourceAuthenticate:
         unsupported kwarg like timeout= raises TypeError here.
         """
         with patch("autofloods.sources.opera.pystac_client.Client.open",
-                   autospec=True) as mock_open:
+                   autospec=True) as mock_open, \
+                patch("autofloods.preflight.check_opera_setup"):
             src = OPERASource()
             src.authenticate()
 
@@ -202,19 +203,23 @@ class TestOPERASourceAuthenticate:
 
     def test_authenticate_sets_catalog_and_session(self):
         fake_catalog = MagicMock()
-        with patch("autofloods.sources.opera.pystac_client.Client.open", return_value=fake_catalog):
+        with patch("autofloods.sources.opera.pystac_client.Client.open", return_value=fake_catalog), \
+                patch("autofloods.preflight.check_opera_setup"):
             src = OPERASource()
             src.authenticate()
         assert src._catalog is fake_catalog
         assert src._session is not None
 
-    def test_authenticate_warns_when_no_netrc(self, tmp_path, monkeypatch, caplog):
+    def test_authenticate_fails_early_with_setup_steps_when_no_netrc(self, tmp_path, monkeypatch):
+        """Since OPERA became the default source, a missing Earthdata Login raises
+        preflight.SetupError with the setup steps instead of a warning followed
+        by 401/403 on the first download."""
+        from autofloods.preflight import SetupError
         monkeypatch.setenv("HOME", str(tmp_path))  # no .netrc in this fake home
         with patch("autofloods.sources.opera.pystac_client.Client.open"):
             src = OPERASource()
-            with caplog.at_level("WARNING"):
+            with pytest.raises(SetupError, match="autofloods-setup"):
                 src.authenticate()
-        assert any("netrc" in record.message for record in caplog.records)
 
 
 class TestOPERASourceContract:

@@ -52,6 +52,17 @@ change numbers; the Bihar record will be reprocessed.
   wave, throttled; the core never imports Slurm). Subcommands `grid`, `run`,
   `task`, `status`; a YAML config carries source, detector, thresholds,
   windows and post-processing options.
+- **OPERASource is the default source** (`flood_mapper`, the YAML CLI and the
+  campaign driver); `MPCSource` stays as an opt-in for the cached pipeline.
+  A new preflight (`autofloods.preflight.check_opera_setup`, run by
+  `OPERASource.authenticate()` and once by `Campaign.run()`) stops early with
+  setup steps when the Earthdata Login entry or `gdalbuildvrt` is missing.
+  New one-time setup walkthrough `autofloods-setup` /
+  `autofloods.authenticate.first_time_setup()` and a docs page
+  (Earthdata access).
+- Resuming a tile-year whose baseline exists records the true number of
+  dry-season dates in `prep_<id>.json` (from the persisted scene lists)
+  instead of the minimum.
 - `prepare_slope` no longer requires an in-memory baseline: without one it
   regrids onto the tile's target grid (the streaming case).
 - `utils.export_xarray` builds the geotransform from pixel-centre

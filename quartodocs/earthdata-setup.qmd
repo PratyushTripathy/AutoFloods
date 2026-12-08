@@ -1,0 +1,102 @@
+---
+title: "Earthdata access"
+---
+
+AutoFloods reads NASA OPERA RTC-S1 radar data by default
+(`OPERASource`). Those files are served by NASA's Alaska Satellite
+Facility and need a free **NASA Earthdata Login**. Setting it up takes
+about five minutes and is done once per machine.
+
+## 1. Create an Earthdata account
+
+Register at [urs.earthdata.nasa.gov/users/new](https://urs.earthdata.nasa.gov/users/new).
+The account is free and active immediately; no application or approval
+is involved. Keep the username and password at hand for the next step.
+
+## 2. Store the login on this machine
+
+Run the interactive helper once, in the environment where AutoFloods is
+installed:
+
+```bash
+autofloods-setup
+```
+
+or, from Python:
+
+```python
+from autofloods.authenticate import first_time_setup
+first_time_setup()
+```
+
+The helper explains each step, asks for the username and password (the
+password is not echoed), and writes a `urs.earthdata.nasa.gov` entry to
+`~/.netrc`, the standard credentials file that NASA's download servers
+and `requests` read. The file is made readable by you only. Nothing is
+sent anywhere, and AutoFloods never prints or logs the password. If an
+entry already exists the helper asks before replacing it.
+
+To check a machine without changing anything:
+
+```bash
+autofloods-setup --check
+```
+
+For scripted setups (a cluster, a container), write the entry from a
+secret you already hold instead of typing it:
+
+```python
+from autofloods.authenticate import setup_earthdata_login
+setup_earthdata_login(username=..., password=...)
+```
+
+or create `~/.netrc` by hand:
+
+```
+machine urs.earthdata.nasa.gov
+  login your-username
+  password your-password
+```
+
+```bash
+chmod 600 ~/.netrc
+```
+
+## 3. GDAL command-line tools
+
+`OPERASource` mosaics bursts with `gdalbuildvrt`. A conda environment
+that installed AutoFloods or `rasterio` from conda-forge already has it
+(it ships with `libgdal-core`). A plain `pip install` does not include
+it; add it with one of:
+
+```bash
+# conda/mamba (any platform)
+conda install -c conda-forge gdal
+
+# Debian/Ubuntu
+sudo apt-get install -y gdal-bin
+```
+
+## What happens if something is missing
+
+Every OPERA run starts with a preflight check
+(`autofloods.preflight.check_opera_setup`). If the Earthdata entry or
+`gdalbuildvrt` is missing it stops immediately with a message that lists
+the missing piece and the steps above, instead of failing later with an
+HTTP 401 or a `FileNotFoundError` on the first download. The campaign
+driver runs the same check once before submitting any task.
+
+## Using Microsoft Planetary Computer instead
+
+`MPCSource` needs no login and remains available as an opt-in:
+
+```python
+from autofloods.sources import MPCSource
+fm = autofloods.flood_mapper(..., source=MPCSource())
+```
+
+or `source: {type: mpc}` in a YAML config. Note that `MPCSource` is
+supported on the cached pipeline only (`cache_scenes=True`); the
+streaming pipeline and the campaign driver require `OPERASource`.
+Anonymous Planetary Computer access also has lower rate limits and
+short-lived tokens, which can fail on large concurrent runs.

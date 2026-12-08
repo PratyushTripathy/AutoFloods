@@ -149,7 +149,10 @@ class flood_mapper():
                                           Directory where slope calculated from the downloaded DEM will be stored. (default: None).
         source                          : autofloods.sources.STACSource
                                           STAC data source to search and retrieve imagery from
-                                          (default: autofloods.sources.MPCSource()).
+                                          (default: autofloods.sources.OPERASource(), which
+                                          needs a NASA Earthdata Login in ~/.netrc -- run
+                                          `autofloods-setup` once; MPCSource() needs no login
+                                          but supports the cached pipeline only).
         detector                        : autofloods.detectors.FloodDetector
                                           Flood detection backend to fit a baseline and classify
                                           scenes with (default: autofloods.detectors.ZScoreDetector()).
@@ -259,7 +262,11 @@ class flood_mapper():
         # per run (one flood_mapper instance, per this codebase's own
         # one-AOI-per-job convention) rather than once per call.
         self._default_concurrency_logged = False
-        self.source = source if source is not None else sources.MPCSource()
+        # OPERASource is the default since 0.1.0a29 (decision 2026-11-27): it is
+        # the source the streaming pipeline and the published records use. It
+        # needs a NASA Earthdata Login (see autofloods.preflight); MPCSource
+        # remains available as an opt-in for cached reads without a login.
+        self.source = source if source is not None else sources.OPERASource()
         self.detector = detector if detector is not None else detectors.ZScoreDetector(vv_thd=-2.5, vh_thd=-2.5)
         self.cell_size = cell_size
         self.dry_years = range(min(dry_years), max(dry_years)+1)
@@ -1266,6 +1273,41 @@ class flood_mapper():
                 except:
                     print(f'{infile} present in JSON as processed but .nc file is missing.')
 
+    def _persisted_dry_count(self, aoi_id, prep_path=None):
+        """Number of dry-season dates that went into an existing baseline,
+        recovered from what the previous run left on disk, in order of
+        trust: the per-AOI list in <dry>_dry_aoi_scene.json, then the
+        scene->AOI map in <dry>_dry_scene_aoi.json (which survived the
+        pre-0.1.0a29 resume bug that emptied the per-AOI list), then the
+        previous prep_<id>.json when it holds a count above the minimum.
+        Returns (count, source) or (None, None)."""
+        key = str(aoi_id)
+        for path, how in ((getattr(self, 'dry_aoi_scene_json_file', None), 'aoi_scene'),
+                          (getattr(self, 'dry_scene_aoi_json_file', None), 'scene_aoi')):
+            if not path or not os.path.exists(path):
+                continue
+            try:
+                with open(path) as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if how == 'aoi_scene':
+                scenes = data.get(key) or []
+            else:
+                scenes = [s for s, aois in data.items() if key in {str(a) for a in aois}]
+            if scenes:
+                return len(scenes), os.path.basename(path)
+        if prep_path and os.path.exists(prep_path):
+            try:
+                with open(prep_path) as fh:
+                    prev = json.load(fh)
+                n = prev.get('n_dry_dates')
+                if n and int(n) > int(prev.get('min_dry_dates') or 0):
+                    return int(n), os.path.basename(prep_path)
+            except (OSError, ValueError):
+                pass
+        return None, None
+
     def _slope_reference(self, id):
         """Reference DataArray the slope is regridded onto: the cached
         dry-season baseline when one is in memory (cached pipeline), else
@@ -1917,15 +1959,10 @@ class flood_mapper():
                 # dry search for this AOI (already_processed_aoi_ids) and the
                 # in-memory dry list is empty. The baseline itself proves the dry
                 # dates existed; take their count from the previous prep file.
-                n_dry = None
-                if os.path.exists(prep_path):
-                    try:
-                        with open(prep_path) as fh:
-                            n_dry = json.load(fh).get('n_dry_dates')
-                    except (OSError, ValueError):
-                        n_dry = None
-                n_dry = int(n_dry) if n_dry else min_dry_dates
-                logger.info(f'AOI {aoi_id}: baseline exists, dry search skipped; n_dry_dates={n_dry} from the previous run')
+                n_dry, n_dry_source = self._persisted_dry_count(aoi_id, prep_path)
+                if n_dry is None:
+                    n_dry, n_dry_source = min_dry_dates, 'fallback (min_dry_dates)'
+                logger.info(f'AOI {aoi_id}: baseline exists, dry search skipped; n_dry_dates={n_dry} from {n_dry_source}')
             outcome = {'aoi_id': aoi_id, 'n_dry_dates': n_dry, 'n_wet_dates': n_wet,
                        'min_dry_dates': min_dry_dates, 'min_n': min_n, 'min_coverage': min_coverage,
                        'grid': dict(grid.__dict__)}

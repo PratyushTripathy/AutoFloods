@@ -116,14 +116,10 @@ class OPERASource(STACSource):
         self._catalog = pystac_client.Client.open(CMR_ASF_STAC_URL)
 
         self._session = requests.Session()
-        netrc_path = os.path.expanduser("~/.netrc")
-        if not os.path.exists(netrc_path):
-            logger.warning(
-                "No ~/.netrc found; OPERASource requires a NASA Earthdata "
-                "Login entry for urs.earthdata.nasa.gov to resolve asset "
-                "downloads. Requests to datapool.asf.alaska.edu will 401/403 "
-                "without one."
-            )
+        # Fail early with setup steps rather than 401/403 later on the first
+        # asset download (autofloods.preflight.SetupError).
+        from ..preflight import check_opera_setup
+        check_opera_setup(require_vrt=True)
 
     def search_sentinel1(self, bbox, start_date, end_date):
         """

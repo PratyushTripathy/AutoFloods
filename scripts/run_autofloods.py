@@ -37,8 +37,8 @@ DETECTORS = {
 
 
 def build_source(cfg):
-    source_cfg = cfg.get('source', {'type': 'mpc'})
-    source_type = source_cfg.get('type', 'mpc')
+    source_cfg = cfg.get('source', {'type': 'opera'})
+    source_type = source_cfg.get('type', 'opera')   # OPERA is the default source since 0.1.0a29
     if source_type not in SOURCES:
         raise ValueError(f"Unknown source type {source_type!r}. Valid: {sorted(SOURCES)}")
     kwargs = {k: v for k, v in source_cfg.items() if k != 'type'}

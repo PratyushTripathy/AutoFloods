@@ -162,3 +162,62 @@ def setup_earthdata_login(username=None, password=None, netrc_path=None, verify=
             )
 
     return netrc_path
+
+
+def first_time_setup(netrc_path=None, input_fn=input, getpass_fn=getpass.getpass, print_fn=print):
+    """
+    One-time, interactive walkthrough for new users of the default
+    OPERASource: explains where to create a NASA Earthdata Login, prompts
+    for the username and password (the password is never echoed or
+    stored anywhere but the user's own ~/.netrc), writes the entry with
+    setup_earthdata_login(), then runs autofloods.preflight to confirm
+    the machine is ready. Returns the preflight result dict.
+
+    Run it as `autofloods-setup` from the shell, or
+    `from autofloods.authenticate import first_time_setup; first_time_setup()`.
+    The input_fn/getpass_fn/print_fn arguments exist for tests.
+    """
+    from ..preflight import EARTHDATA_SIGNUP_URL, check_opera_setup, describe
+    print_fn("AutoFloods first-time setup for NASA OPERA data (the default source)")
+    print_fn("-" * 70)
+    before = check_opera_setup(netrc_path=netrc_path, raise_on_fail=False)
+    print_fn(describe(before))
+    if before["earthdata_entry"]:
+        answer = input_fn("An Earthdata Login entry already exists. Replace it? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            print_fn("Kept the existing entry.")
+            return before
+    print_fn(f"\n1. If you do not have a NASA Earthdata account yet, create one (free) at\n   {EARTHDATA_SIGNUP_URL}")
+    print_fn("2. Enter the same username and password here. They are written only to\n"
+             f"   {os.path.expanduser(netrc_path or '~/.netrc')} on this machine, readable by you alone.\n")
+    username = input_fn("NASA Earthdata Login username: ").strip()
+    password = getpass_fn("NASA Earthdata Login password: ")
+    if not username or not password:
+        raise ValueError("username and password are both required")
+    path = setup_earthdata_login(username=username, password=password, netrc_path=netrc_path)
+    print_fn(f"\nWrote the urs.earthdata.nasa.gov entry to {path}.")
+    after = check_opera_setup(netrc_path=netrc_path, raise_on_fail=False)
+    print_fn(describe(after))
+    if after["ok"]:
+        print_fn("\nReady: AutoFloods can now read OPERA RTC-S1 data on this machine.")
+    else:
+        print_fn("\nNot ready yet:\n" + "\n\n".join(after["problems"]))
+    return after
+
+
+def main(argv=None):
+    """Console entry point `autofloods-setup`: `autofloods-setup` runs the
+    walkthrough; `autofloods-setup --check` only reports the preflight."""
+    import argparse
+    from ..preflight import check_opera_setup, describe
+    ap = argparse.ArgumentParser(prog="autofloods-setup", description="One-time NASA Earthdata Login setup for AutoFloods' default OPERA source.")
+    ap.add_argument("--check", action="store_true", help="only report whether this machine is set up")
+    ap.add_argument("--netrc", default=None, help="path of the .netrc file to use (default ~/.netrc)")
+    a = ap.parse_args(argv)
+    if a.check:
+        result = check_opera_setup(netrc_path=a.netrc, raise_on_fail=False)
+        print(describe(result))
+        if not result["ok"]:
+            print("\n" + "\n\n".join(result["problems"]))
+        return 0 if result["ok"] else 1
+    return 0 if first_time_setup(netrc_path=a.netrc)["ok"] else 1

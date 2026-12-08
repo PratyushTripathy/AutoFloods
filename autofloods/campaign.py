@@ -262,7 +262,14 @@ class Campaign:
 
     def run(self, executor='local', max_workers=4, once=False, **executor_kwargs):
         """Loop: plan -> run a wave -> record -> until nothing is pending
-        (or once=True). Returns the final status counts."""
+        (or once=True). Returns the final status counts. For the OPERA
+        source (the default) the Earthdata/gdalbuildvrt preflight runs
+        once here, before any task is started or submitted."""
+        if self.config is not None:
+            cfg = yaml.safe_load(open(self.config)) if isinstance(self.config, str) else dict(self.config)
+            if cfg.get('source', {}).get('type', 'opera') != 'mpc':
+                from autofloods.preflight import check_opera_setup
+                check_opera_setup(require_vrt=(executor != 'slurm'))
         ex = (SlurmExecutor(**executor_kwargs) if executor == 'slurm' else LocalExecutor(max_workers=max_workers))
         while True:
             tasks = self.plan()

@@ -25,6 +25,7 @@ website:
     contents:
       - index.qmd
       - getting-started.qmd
+      - earthdata-setup.qmd
       - examples.qmd
       - section: "API Reference"
         contents:
@@ -69,6 +70,12 @@ quartodoc:
         - sources.STACSource
         - sources.MPCSource
         - sources.OPERASource
+    - title: "Setup and preflight"
+      desc: "One-time Earthdata Login setup for the default OPERA source, and the early check every OPERA run makes."
+      contents:
+        - authenticate.first_time_setup
+        - authenticate.setup_earthdata_login
+        - preflight.check_opera_setup
     - title: "Flood detectors"
       desc: "FloodDetector and its implementations -- the classification method."
       contents:
