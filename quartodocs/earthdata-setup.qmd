@@ -86,6 +86,31 @@ the missing piece and the steps above, instead of failing later with an
 HTTP 401 or a `FileNotFoundError` on the first download. The campaign
 driver runs the same check once before submitting any task.
 
+## Retries on transient errors
+
+NASA's catalog and download servers occasionally answer with a 5xx, a
+timeout or a malformed page for a minute or two. AutoFloods retries
+those on its own, at two levels, so a run does not need an operator
+watching it:
+
+- **Per request.** Every catalog open, search, asset signing and burst
+  download (and the Planetary Computer and Earth Search lookups) is
+  retried on *transient* errors only: connection errors, timeouts, HTTP
+  408/429/5xx, and the catalog's "does not resolve to a STAC object"
+  reply. Waits grow 5, 10, 20 s with jitter (4 attempts in all).
+  Authentication errors (401, 403) and missing data (404) are not
+  retried. Change the defaults per source with
+  `OPERASource(retry_attempts=6, retry_base_seconds=10)` (or the same
+  keys under `source:` in a campaign config), or for a whole process
+  with the environment variables `AUTOFLOODS_RETRY_ATTEMPTS` and
+  `AUTOFLOODS_RETRY_BASE_SECONDS`.
+- **Per run.** The campaign driver reruns tile-years that failed, up to
+  `max_tries` times (default 4, `--max-tries` on the CLI), pausing
+  `retry_wait` seconds first (default 60, growing with each retry wave,
+  `--retry-wait`). Each rerun is logged with the reason of the previous
+  failure and recorded in `campaign/retries.tsv`; tile-years that still
+  fail are listed in `campaign/gaveup.tsv`.
+
 ## Using Microsoft Planetary Computer instead
 
 `MPCSource` needs no login and remains available as an opt-in:

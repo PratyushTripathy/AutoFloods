@@ -44,6 +44,7 @@ render). See run_tile_year() for how each key is applied.
 import argparse
 import datetime as dt
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -52,6 +53,8 @@ import traceback
 
 import geopandas as gpd
 import yaml
+
+logger = logging.getLogger(__name__)
 
 
 # ----------------------------------------------------------------------------
@@ -75,8 +78,10 @@ def run_tile_year(grid, tile, year, config, out_root, id_col='ID'):
     cfg = yaml.safe_load(open(config)) if isinstance(config, str) else dict(config)
     src_cfg = cfg.get('source', {}); det_cfg = cfg.get('detector', {}); detect = cfg.get('detection', {})
     dates = cfg.get('dates', {}); strm = cfg.get('streaming', {}); post = cfg.get('postprocess', {})
-    source = (MPCSource() if src_cfg.get('type', 'opera') == 'mpc'
-              else OPERASource(download_workers=int(src_cfg.get('download_workers', 4))))
+    # `source: {retry_attempts, retry_base_seconds}` tune the per-request retry (autofloods.retry).
+    retry_kw = {k: src_cfg[k] for k in ('retry_attempts', 'retry_base_seconds') if src_cfg.get(k) is not None}
+    source = (MPCSource(**retry_kw) if src_cfg.get('type', 'opera') == 'mpc'
+              else OPERASource(download_workers=int(src_cfg.get('download_workers', 4)), **retry_kw))
     detector = (OtsuDetector() if det_cfg.get('type', 'zscore') == 'otsu'
                 else ZScoreDetector(vv_thd=detect.get('vv_thd', -2.5), vh_thd=detect.get('vh_thd', -2.5)))
     wet = dates.get('wet_window', '07/15-10/31')
@@ -208,8 +213,13 @@ class SlurmExecutor:
 # campaign
 # ----------------------------------------------------------------------------
 class Campaign:
-    def __init__(self, grid, years, config, out_root, tiles=None, id_col='ID', max_tries=4):
+    def __init__(self, grid, years, config, out_root, tiles=None, id_col='ID', max_tries=4, retry_wait=60):
+        """max_tries: times a tile-year is run before it is given up (1 = no
+        run-level retry). retry_wait: seconds to pause before a wave that
+        reruns failed tile-years (grows with the number of such waves, up to
+        10 x), so a short catalog or download outage can pass first."""
         self.grid, self.config, self.out_root, self.id_col, self.max_tries = grid, config, out_root, id_col, max_tries
+        self.retry_wait = float(retry_wait)
         self.years = list(years)
         gdf = gpd.read_file(grid, ignore_geometry=True)
         all_tiles = list(gdf[id_col])
@@ -271,10 +281,19 @@ class Campaign:
                 from autofloods.preflight import check_opera_setup
                 check_opera_setup(require_vrt=(executor != 'slurm'))
         ex = (SlurmExecutor(**executor_kwargs) if executor == 'slurm' else LocalExecutor(max_workers=max_workers))
+        retry_waves = 0
         while True:
             tasks = self.plan()
             if not tasks:
                 break
+            retries = [(t, y) for t, y in tasks if self.attempts.get(f'{t}|{y}', 0) > 0]
+            if retries:
+                retry_waves += 1
+                self._log_retries(retries, retry_waves)
+                wait = min(self.retry_wait * retry_waves, self.retry_wait * 10)
+                if wait > 0:
+                    logger.info('campaign: waiting %.0f s before rerunning %d failed tile-year(s)', wait, len(retries))
+                    time.sleep(wait)
             for t, y in tasks:
                 self.attempts[f'{t}|{y}'] = self.attempts.get(f'{t}|{y}', 0) + 1
             json.dump(self.attempts, open(self.attempts_path, 'w'))
@@ -294,6 +313,24 @@ class Campaign:
             if once:
                 break
         return self.status()
+
+    def _failure_reason(self, tile, year):
+        rec = os.path.join(self.campaign_dir, 'ledger', f'{tile}_{year}.json')
+        try:
+            info = json.load(open(rec)).get('info')
+        except Exception:
+            return 'no ledger record'
+        return (info if isinstance(info, str) else json.dumps(info))[:300].replace('\n', ' ')
+
+    def _log_retries(self, retries, wave_no):
+        """Log every rerun with the reason of its last failure and append it
+        to campaign/retries.tsv (tile, year, attempt, reason)."""
+        with open(os.path.join(self.campaign_dir, 'retries.tsv'), 'a') as fh:
+            for t, y in retries:
+                n = self.attempts.get(f'{t}|{y}', 0)
+                reason = self._failure_reason(t, y)
+                logger.warning('campaign: retrying tile %s year %s (attempt %d of %d) after: %s', t, y, n + 1, self.max_tries, reason)
+                fh.write(f'{t}\t{y}\t{n + 1}\t{reason}\n')
 
 
 def _local_task(grid, config, out_root, id_col, tile, year):
@@ -336,6 +373,7 @@ def main(argv=None):
             p.add_argument('--years', required=True); p.add_argument('--tiles', nargs='*', default=None)
             p.add_argument('--executor', default='local', choices=['local', 'slurm']); p.add_argument('--max-workers', type=int, default=4)
             p.add_argument('--max-tries', type=int, default=4); p.add_argument('--once', action='store_true')
+            p.add_argument('--retry-wait', type=float, default=60, help='seconds to pause before rerunning failed tile-years')
             p.add_argument('--throttle', type=int, default=20); p.add_argument('--partition', default=None)
             p.add_argument('--cpus', type=int, default=4); p.add_argument('--mem', default='16G'); p.add_argument('--time', default='02:00:00')
         else:
@@ -368,7 +406,8 @@ def main(argv=None):
         return 0 if rec['status'] != 'failed' else 1
     if a.cmd == 'status':
         print(json.dumps(Campaign(a.grid, _years(a.years), None, a.out_root, id_col=a.id_col).status())); return 0
-    c = Campaign(a.grid, _years(a.years), a.config, a.out_root, tiles=a.tiles, id_col=a.id_col, max_tries=a.max_tries)
+    c = Campaign(a.grid, _years(a.years), a.config, a.out_root, tiles=a.tiles, id_col=a.id_col, max_tries=a.max_tries,
+                 retry_wait=a.retry_wait)
     kw = dict(throttle=a.throttle, partition=a.partition, cpus=a.cpus, mem=a.mem, time_limit=a.time) if a.executor == 'slurm' else {}
     print(json.dumps(c.run(executor=a.executor, max_workers=a.max_workers, once=a.once, **kw)))
     return 0

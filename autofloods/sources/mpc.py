@@ -11,6 +11,7 @@ import pystac_client
 from shapely.geometry import box
 
 from .base import STACSource
+from ..retry import RetryPolicy, retry_call
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,8 @@ class MPCSource(STACSource):
         vh_asset_key: str = "vh",
         dem_collection: str = "nasadem",
         dem_asset_key: str = "elevation",
+        retry_attempts: int | None = None,
+        retry_base_seconds: float | None = None,
     ):
         """
         Parameters
@@ -59,6 +62,9 @@ class MPCSource(STACSource):
         vh_asset_key      : Asset dict key for the VH band on each item.
         dem_collection    : STAC collection ID for DEM search.
         dem_asset_key     : Asset dict key for the elevation band.
+        retry_attempts, retry_base_seconds : per-request retry on transient
+                            STAC errors (catalog open, searches) -- see
+                            autofloods.retry; None = package defaults.
 
         All defaults match MPC's current collection/asset naming --
         override any of them to point this same class at a differently-
@@ -80,6 +86,7 @@ class MPCSource(STACSource):
         self._vh_asset_key = vh_asset_key
         self._dem_collection = dem_collection
         self._dem_asset_key = dem_asset_key
+        self.retry = RetryPolicy(retry_attempts, retry_base_seconds)
         self._catalog = None
 
     def authenticate(self) -> None:
@@ -91,9 +98,11 @@ class MPCSource(STACSource):
         # (see its comment); found here by the same test-coverage push,
         # not caught by any release before 0.1.0a9. See CLAUDE.md's Future
         # To-Dos.
-        self._catalog = pystac_client.Client.open(
+        self._catalog = retry_call(
+            pystac_client.Client.open,
             "https://planetarycomputer.microsoft.com/api/stac/v1",
             modifier=planetary_computer.sign_inplace,
+            policy=self.retry, label='open MPC STAC',
         )
 
     def search_sentinel1(self, bbox, start_date, end_date):
@@ -103,13 +112,11 @@ class MPCSource(STACSource):
         all_results = []
         date_range = f'{start_date.strftime("%Y-%m-%dT00:00:00Z")}/{end_date.strftime("%Y-%m-%dT23:59:59Z")}'
 
-        results = self._catalog.search(
-            collections=[self._collection],
-            intersects=bbox,
-            datetime=date_range,
-        )
+        def _search():
+            results = self._catalog.search(collections=[self._collection], intersects=bbox, datetime=date_range)
+            return list(results.get_items())   # pages are fetched here, inside the retried call
 
-        for item in results.get_items():
+        for item in retry_call(_search, policy=self.retry, label=f'MPC search {date_range}'):
             if (self._vh_asset_key in item.assets) and (self._vv_asset_key in item.assets):
                 all_results.append(item)
 
@@ -213,12 +220,11 @@ class MPCSource(STACSource):
         if self._catalog is None:
             self.authenticate()
 
-        results = self._catalog.search(
-            collections=[self._dem_collection],
-            intersects=bbox,
-        )
+        def _search():
+            return list(self._catalog.search(collections=[self._dem_collection], intersects=bbox).get_items())
 
-        return [item for item in results.get_items() if self._dem_asset_key in item.assets]
+        return [item for item in retry_call(_search, policy=self.retry, label='MPC DEM search')
+                if self._dem_asset_key in item.assets]
 
     def dem_href(self, item):
         return item.assets[self._dem_asset_key].href
