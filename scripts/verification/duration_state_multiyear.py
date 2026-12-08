@@ -65,7 +65,7 @@ def main():
     nrows = int(np.ceil(len(years) / ncols))
     pw = 6.0
     fig, axes = plt.subplots(nrows, ncols, figsize=(pw * ncols, pw * H / W * nrows + 0.9))
-    fig.subplots_adjust(left=0.003, right=0.997, top=0.997, bottom=0.07, wspace=0.01, hspace=0.01)
+    fig.subplots_adjust(left=0.003, right=0.997, top=0.997, bottom=0.085, wspace=0.01, hspace=0.01)
     norm = BoundaryNorm(BOUNDS, RAMP.N)
     for ax, y in zip(np.ravel(axes), years + [None] * (nrows * ncols - len(years))):
         ax.set_axis_off()
@@ -75,7 +75,7 @@ def main():
         ax.imshow(np.where(np.isnan(C), np.nan, 1.0), cmap=ListedColormap(['#e6e6e6']), interpolation='nearest')
         im = ax.imshow(np.ma.masked_invalid(np.where(C >= 1, C, np.nan)), cmap=RAMP, norm=norm, interpolation='nearest')
         ax.text(0.01, 0.97, str(y), transform=ax.transAxes, va='top', ha='left', fontsize=15, fontweight='bold')
-    cax = fig.add_axes([0.3, 0.025, 0.4, 0.018])
+    cax = fig.add_axes([0.3, 0.045, 0.4, 0.016])
     cb = fig.colorbar(im, cax=cax, orientation='horizontal', ticks=BOUNDS)
     cb.set_label(f'Flooded days per season ({cell:.0f} m mean of 30 m pixels; grey = valid, < 1 day)', fontsize=11)
     fig.savefig(out, dpi=130); print(out)
