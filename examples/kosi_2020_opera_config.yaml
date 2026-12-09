@@ -1,0 +1,51 @@
+# Template config for scripts/run_autofloods.py: the 2020 flood season
+# over one Sentinel-2 MGRS tile (45RUJ) on the Kosi river, Bihar, India.
+# kosi_2021_opera_config.yaml runs 2021. Copy it and change the grid,
+# tile IDs, dates and paths for your own area.
+#
+# Usage:
+#   python scripts/run_autofloods.py --config examples/kosi_2020_opera_config.yaml
+#
+# Paths below are relative to the repo root; adjust grid_shapefile,
+# slope_dir, and output_dir if running from elsewhere.
+
+aoi:
+  grid_shapefile: examples/kosi_45RUJ_grid.gpkg
+  # Tile IDs from the grid file; list more to run them one after another.
+  grid_id_list: ['45RUJ']
+  dry_date_col: dry_month
+  id_col: ID
+
+dates:
+  dry_years: [2020, 2020]
+  wet_duration: ['2020/07', '2020/10']
+
+source:
+  type: opera                  # mpc | opera
+
+detector:
+  type: zscore
+
+detection:
+  vv_thd: -2.5
+  vh_thd: -2.5
+  slope_thd: 20                # degrees; pixels at or above this slope are never classified flooded
+
+# The runner streams by default (no per-scene cache). Set read.cache_scenes: true
+# for the cached pipeline (required for source type mpc); the keys below apply
+# to that path only.
+read:
+  cache_scenes: false
+  overview_level: null         # ignored by OPERASource (no internal pyramid); set an int for MPC
+  max_workers: 6                # download concurrency (network-bound); omit for the default (2)
+  reproject_max_workers: null   # null -> the default (2); set an int to override
+
+slope:
+  dem_overview: 0
+  buffer: 500
+  max_workers: 6
+
+output_dir: output/kosi_2020
+slope_dir: resources/slope
+
+cell_size: 30   # meters, forced explicitly rather than derived from scene metadata

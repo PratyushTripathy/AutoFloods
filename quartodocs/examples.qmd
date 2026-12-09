@@ -178,11 +178,11 @@ tiles, one after the other in one process. It streams by default and
 takes the cached path when `read.cache_scenes: true`.
 
 ```bash
-python scripts/run_autofloods.py --config examples/bihar_2024_opera_config.yaml
+python scripts/run_autofloods.py --config examples/kosi_2020_opera_config.yaml
 ```
 
 A minimal config looks like this (see
-`examples/bihar_2024_opera_config.yaml` for a complete one):
+`examples/kosi_2020_opera_config.yaml` for a complete one):
 
 ```yaml
 aoi:

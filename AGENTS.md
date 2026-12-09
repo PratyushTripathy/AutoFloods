@@ -10,7 +10,7 @@ Runs from Python (scripts, notebooks) or the command line; scales from one tile 
 ## 2. Entry points
 
 - `autofloods.flood_mapper` (class, `autofloods/__init__.py`): the per-tile pipeline; use from Python when you need control over each step.
-- `scripts/run_autofloods.py --config <yaml>`: one process, one or more tiles from a YAML config; use for a quick scripted run (example: `examples/bihar_2024_opera_config.yaml`).
+- `scripts/run_autofloods.py --config <yaml>`: one process, one or more tiles from a YAML config; use for a quick scripted run (example: `examples/kosi_2020_opera_config.yaml`).
 - `autofloods-campaign grid|run|task|status` (CLI, `autofloods.campaign.main`): many tiles and years on this machine by default (`--executor slurm` is optional); `run` is the driver, `task` is one tile-year (what an executor launches), `status` prints done/nodata/pending counts.
 - `autofloods.campaign.Campaign(grid, years, config, out_root, tiles=None, id_col='ID', max_tries=4, retry_wait=60).run(executor='local'|'slurm', max_workers=4, ...)`: the same driver from Python.
 - `autofloods-setup [--check] [--netrc PATH]` (CLI, `autofloods.authenticate.main`): one-time Earthdata Login setup; `--check` only reports.
@@ -62,14 +62,14 @@ Runs from Python (scripts, notebooks) or the command line; scales from one tile 
 
 Campaign config (`examples/campaign_config.yaml`, read by `autofloods.campaign.run_tile_year`):
 - `source.type` `opera` (default) or `mpc`; `source.download_workers` 4; `source.retry_attempts` 4; `source.retry_base_seconds` 5.
-- `detector.type` `zscore` (default) or `otsu`; `detection.vv_thd` -2.5; `detection.vh_thd` -2.5; `detection.slope_thd` 15 (degrees; the example uses 15).
+- `detector.type` `zscore` (default) or `otsu`; `detection.vv_thd` -2.5; `detection.vh_thd` -2.5; `detection.slope_thd` 15 (degrees; the example configs use 20).
 - `dates.wet_window` `07/15-10/31` (`MM/DD-MM/DD`, applied to each year); `dates.dry_years_offset` 0; `dates.dry_date_col` `dry_month`; `dates.min_n` 3; `dates.min_dry_dates` 3.
 - `streaming.min_coverage` 0.01; `streaming.cache_scenes` false.
 - `postprocess.flood_def` `"1"` (class codes counted as flood, e.g. `"1|2|3"`); `postprocess.duration` true; `postprocess.gap_tol` 1; `postprocess.min_episode_length` 1; `postprocess.smooth`, `postprocess.polygonize`, `postprocess.render` false.
 - `slope.dem_overview` 0; `slope.buffer` 500; `slope_dir` (optional shared slope cache); `cell_size` 30.
 - CLI: `run --years 2019-2020 --tiles ... --executor local|slurm --max-workers 4 --max-tries 4 --retry-wait 60 --once` (`local` is the default); only with `--executor slurm`: `--throttle 20 --partition --cpus 4 --mem 16G --time 02:00:00`.
 
-Runner config (`examples/bihar_2024_opera_config.yaml`, read by `scripts/run_autofloods.py`):
+Runner config (`examples/kosi_2020_opera_config.yaml` and `examples/kosi_2021_opera_config.yaml`, read by `scripts/run_autofloods.py`):
 - `aoi.grid_shapefile`, `aoi.grid_id_list`, `aoi.dry_date_col`, `aoi.id_col`; `dates.dry_years`, `dates.wet_duration`, `dates.min_dry_dates`; `source.type`; `detector.type`; `detection.vv_thd`, `detection.vh_thd`, `detection.slope_thd` (default 15); `streaming.min_coverage`; `read.cache_scenes` false (cached-path keys `read.overview_level`, `read.max_workers`, `read.reproject_max_workers`, default 2 each); `slope.dem_overview`, `slope.buffer`; `output_dir`; `slope_dir`; `cell_size`.
 
 ## 7. Outputs
@@ -108,7 +108,7 @@ Per tile under `output_dir/tile<id>/` (campaign: `<out_root>/<year>/tile<ID>/`):
 - `MPCSource` with the default pipeline: `NotImplementedError`; set `cache_scenes=True`.
 - A generated grid without `dry_months`: every `dry_month` is `"REQUIRED"` and the run fails until set.
 - `tile_size_km` with `mode='s2_mgrs'`: `ValueError`; it applies to `fishnet` only.
-- Dry season with fewer than 3 dates: the tile-year is `nodata`, not an error to retry; check `prep_<id>.json`.
+- Dry season with fewer than 3 dates: the tile-year is `nodata`, not an error to retry (calling `run_streaming` directly raises `NoDryDataError` instead); check `prep_<id>.json`.
 - Class codes changed in 0.1.0a29 (1 is now the flood class); rasters from earlier releases are not comparable.
 - Concurrency defaults are low on purpose (`DEFAULT_MAX_WORKERS = 2`, `download_workers=4`); raise them only with known memory headroom.
 - Output per tile only; overlapping tiles disagree on their shared strip; mosaic deliberately.
@@ -118,7 +118,7 @@ Per tile under `output_dir/tile<id>/` (campaign: `<out_root>/<year>/tile<ID>/`):
 ## 11. Where things live
 
 - Docs source: `quartodocs/` (Quarto plus quartodoc; built by Read the Docs via `.readthedocs.yaml`).
-- Examples: `examples/campaign_config.yaml`, `examples/bihar_2024_opera_config.yaml`; tutorial notebook `notebooks/tutorial.ipynb`.
+- Examples: `examples/campaign_config.yaml`, `examples/kosi_2020_opera_config.yaml`, `examples/kosi_2021_opera_config.yaml`, `examples/kosi_45RUJ_grid.gpkg`; tutorial notebook `notebooks/tutorial.ipynb`.
 - Tests: `tests/` (`python -m pytest`); `tests/test_retry.py`, `tests/test_preflight.py`, `tests/test_wet_season_streaming.py` cover the newest parts.
 - Changelog: `CHANGELOG.md`. Version: `pyproject.toml` only. Release workflow: `.github/workflows/publish.yml` (PyPI on a published GitHub Release).
 - Legacy per-tile scripts, old configs and notebooks: `scripts/`; verification and figure scripts: `scripts/verification/`, `scripts/figures/`.
