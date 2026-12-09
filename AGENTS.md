@@ -5,13 +5,13 @@ One line per item: what it is, where it lives, when to reach for it. Details liv
 ## 1. What it does
 
 Maps floods from Sentinel-1 SAR by per-pixel Z-score anomaly against a dry-season VV/VH baseline, one tile at a time, writing a class raster per observation date plus monthly counts, and optionally seasonal flood duration.
-Scales from one tile to many tiles and years through a campaign driver with on-disk state, automatic reruns and network retries, on a local process pool or Slurm.
+Runs from Python (scripts, notebooks) or the command line; scales from one tile to many tiles and years through a campaign driver with on-disk state, automatic reruns and network retries, on a local process pool by default or on Slurm if you ask for it.
 
 ## 2. Entry points
 
 - `autofloods.flood_mapper` (class, `autofloods/__init__.py`): the per-tile pipeline; use from Python when you need control over each step.
 - `scripts/run_autofloods.py --config <yaml>`: one process, one or more tiles from a YAML config; use for a quick scripted run (example: `examples/bihar_2024_opera_config.yaml`).
-- `autofloods-campaign grid|run|task|status` (CLI, `autofloods.campaign.main`): many tiles and years; `run` is the driver, `task` is one tile-year (what an executor launches), `status` prints done/nodata/pending counts.
+- `autofloods-campaign grid|run|task|status` (CLI, `autofloods.campaign.main`): many tiles and years on this machine by default (`--executor slurm` is optional); `run` is the driver, `task` is one tile-year (what an executor launches), `status` prints done/nodata/pending counts.
 - `autofloods.campaign.Campaign(grid, years, config, out_root, tiles=None, id_col='ID', max_tries=4, retry_wait=60).run(executor='local'|'slurm', max_workers=4, ...)`: the same driver from Python.
 - `autofloods-setup [--check] [--netrc PATH]` (CLI, `autofloods.authenticate.main`): one-time Earthdata Login setup; `--check` only reports.
 - `autofloods.grid.generate_grid(aoi, mode='s2_mgrs', ...)`: build a tiling grid from a bbox, file, GeoDataFrame or geometry.
@@ -26,8 +26,8 @@ Scales from one tile to many tiles and years through a campaign driver with on-d
 5. Per-date classification (streaming, default): `flood_mapper.run_streaming(vv_thd, vh_thd, slope_thd, min_n, min_coverage, min_dry_dates, per_date_hook, overwrite)`; bursts are composited onto the tile grid (`autofloods.sources.composite`), converted to dB (`autofloods.streaming.linear_pair_to_db`), classified by the detector and written by `autofloods.streaming.classify_and_write`; dates with coverage at or below `min_coverage` (default 0.01, `autofloods.streaming.DEFAULT_MIN_COVERAGE`) are skipped.
 6. Cached alternative (`cache_scenes=True`, required for MPCSource): `read_scenes`, `generate_mean_std_by_aoi`, `prepare_wet_scenes`, `map_floods` on `flood_mapper`.
 7. Aggregation: `flood_mapper.merge_floods_by_date()`, `flood_mapper.generate_number_of_scenes()`, `flood_mapper.monthly_sum(flood_classes=(1,))` (`autofloods.postprocessing.aggregate_monthly`).
-8. Seasonal summaries: `autofloods.postprocessing.standalone.tile_year_summary` and `autofloods.postprocessing.duration.flood_duration(date_paths, window_start, window_end, out_path, flood_classes, gap_tol, min_episode_length)`; both are called by the campaign driver, not by `flood_mapper`.
-9. Campaign: `autofloods.campaign.run_tile_year` runs steps 1 to 8 for one tile-year; `Campaign.run` plans waves from the files on disk and reruns failures.
+8. Seasonal summaries (optional post-processing): `autofloods.postprocessing.standalone.tile_year_summary` and `autofloods.postprocessing.duration.flood_duration(date_paths, window_start, window_end, out_path, flood_classes, gap_tol, min_episode_length)`; the campaign driver runs both (duration unless `postprocess.duration: false`); from `flood_mapper` or the YAML runner, call them yourself.
+9. Campaign (optional, for many tile-years): `autofloods.campaign.run_tile_year` runs steps 1 to 8 for one tile-year; `Campaign.run` plans waves from the files on disk and reruns failures, in a local process pool (`LocalExecutor`, default) or Slurm arrays (`SlurmExecutor`).
 
 ## 4. Module map (`autofloods/`)
 
@@ -55,7 +55,7 @@ Scales from one tile to many tiles and years through a campaign driver with on-d
 - `OPERASource()` is the default (NASA OPERA RTC-S1 via CMR STAC at `CMR_ASF_STAC_URL`, collection `OPERA_RTC_S1_COLLECTION`); constructor options `download_workers=4`, `retry_attempts`, `retry_base_seconds`.
 - Needs a free NASA Earthdata Login stored in `~/.netrc` (machine `urs.earthdata.nasa.gov`) and `gdalbuildvrt` on PATH; set up with `autofloods-setup`, details on the Earthdata access docs page.
 - `autofloods.preflight.check_opera_setup` runs at `OPERASource.authenticate()` and once at `Campaign.run()`; it raises `SetupError` with the setup steps when either piece is missing.
-- `MPCSource()` (Microsoft Planetary Computer) needs no login, works on the cached pipeline only; `run_streaming` raises `NotImplementedError` for it, and the campaign driver only uses it with `streaming.cache_scenes: true`.
+- `MPCSource()` (Microsoft Planetary Computer) needs no login, works on the cached pipeline only; `run_streaming` raises `NotImplementedError` for it, so in the campaign driver it works only with `streaming.cache_scenes: true`.
 - NASADEM for the slope mask is read through an internal `MPCSource` even when `OPERASource` is in use.
 
 ## 6. Config keys that matter
@@ -67,7 +67,7 @@ Campaign config (`examples/campaign_config.yaml`, read by `autofloods.campaign.r
 - `streaming.min_coverage` 0.01; `streaming.cache_scenes` false.
 - `postprocess.flood_def` `"1"` (class codes counted as flood, e.g. `"1|2|3"`); `postprocess.duration` true; `postprocess.gap_tol` 1; `postprocess.min_episode_length` 1; `postprocess.smooth`, `postprocess.polygonize`, `postprocess.render` false.
 - `slope.dem_overview` 0; `slope.buffer` 500; `slope_dir` (optional shared slope cache); `cell_size` 30.
-- CLI: `run --years 2019-2020 --tiles ... --executor local|slurm --max-workers 4 --max-tries 4 --retry-wait 60 --once`; Slurm: `--throttle 20 --partition --cpus 4 --mem 16G --time 02:00:00`.
+- CLI: `run --years 2019-2020 --tiles ... --executor local|slurm --max-workers 4 --max-tries 4 --retry-wait 60 --once` (`local` is the default); only with `--executor slurm`: `--throttle 20 --partition --cpus 4 --mem 16G --time 02:00:00`.
 
 Runner config (`examples/bihar_2024_opera_config.yaml`, read by `scripts/run_autofloods.py`):
 - `aoi.grid_shapefile`, `aoi.grid_id_list`, `aoi.dry_date_col`, `aoi.id_col`; `dates.dry_years`, `dates.wet_duration`, `dates.min_dry_dates`; `source.type`; `detector.type`; `detection.vv_thd`, `detection.vh_thd`, `detection.slope_thd` (default 15); `streaming.min_coverage`; `read.cache_scenes` false (cached-path keys `read.overview_level`, `read.max_workers`, `read.reproject_max_workers`, default 2 each); `slope.dem_overview`, `slope.buffer`; `output_dir`; `slope_dir`; `cell_size`.
@@ -80,8 +80,8 @@ Per tile under `output_dir/tile<id>/` (campaign: `<out_root>/<year>/tile<ID>/`):
 - `flood_raster/floodextent_<tag>_<id>_<date>.tif`: one uint8 class raster per observed date (per scene on the cached path); `flood_raster/dates_<id>.csv`: outcome per date.
 - `flood_raster/floodextentstacked_<tag>/`: the per-date rasters stacked, one band per date; `flood_raster/floodvalidscenecount_*.tif`: valid observations per pixel.
 - `flood_raster/monthlyadded_<tag>/*_monthly.tif`: per-month count of dates whose class is in `flood_classes` (default `(1,)`); nodata 255.
-- Campaign only: `summary_<ID>_<year>.tif` (float32, bands `n_valid_dates`, `n_flood_dates`, `share_flooded`, VV-only dates, VH-only dates) and `duration_<ID>_<year>.tif` (uint16, bands `flood_days` x2, `n_episodes`, `longest_episode_days` x2, `first_flood_doy`, `n_valid_dates`; nodata 65535; tag `day_scale=2`).
-- Campaign bookkeeping under `<out_root>/campaign/`: per tile-year ledger JSON, `attempts.json`, `retries.tsv`, `gaveup.tsv`, Slurm `wave_*.sbatch` files.
+- Written by the campaign driver (or by calling the step 8 functions yourself): `summary_<ID>_<year>.tif` (float32, bands `n_valid_dates`, `n_flood_dates`, `share_flooded`, VV-only dates, VH-only dates) and, unless `postprocess.duration: false`, `duration_<ID>_<year>.tif` (uint16, bands `flood_days` x2, `n_episodes`, `longest_episode_days` x2, `first_flood_doy`, `n_valid_dates`; nodata 65535; tag `day_scale=2`).
+- Campaign bookkeeping under `<out_root>/campaign/`: `ledger/<tile>_<year>.json` per tile-year, `attempts.json`, `retries.tsv`, `gaveup.tsv`; with the Slurm executor also `wave_*.sbatch` and `wave_*.txt` files.
 - Class codes (`autofloods.detectors.base`): 0 neither, 1 VV and VH both flagged (the flood definition), 2 VV only, 3 VH only, 255 nodata; same-date overlaps merge by rank both > single band > neither. Slope-masked pixels are 0, not nodata.
 - Every GeoTIFF is a Cloud Optimized GeoTIFF with CRS, nodata and tags written by `autofloods.utils.export_xarray`.
 
@@ -98,7 +98,7 @@ Per tile under `output_dir/tile<id>/` (campaign: `<out_root>/<year>/tile<ID>/`):
 
 - Per request (`autofloods.retry`): catalog open, search, asset signing, burst download, Planetary Computer and Earth Search calls retry transient errors (connection errors, timeouts, HTTP 408/425/429/5xx, the CMR "does not resolve to a STAC object" reply) with waits 5, 10, 20 s plus jitter, 4 attempts; 401/403/404 and programming errors fail at once. Tune per source or with `AUTOFLOODS_RETRY_ATTEMPTS` / `AUTOFLOODS_RETRY_BASE_SECONDS`.
 - Asset signing: one retry on a first-touch 403, then fail. Remote raster reads: `autofloods.utils.open_rasterio_with_retry` (5 attempts, 20 s base).
-- Per run (`Campaign.run`): failed tile-years rerun up to `max_tries` (4) after `retry_wait` (60 s, growing per wave), logged with the previous failure's reason in `campaign/retries.tsv`; exhausted ones go to `campaign/gaveup.tsv`; `status` recounts from disk.
+- Per run (`Campaign.run`, local or Slurm alike): failed tile-years rerun up to `max_tries` (4) after `retry_wait` (60 s, growing per wave), logged with the previous failure's reason in `campaign/retries.tsv`; exhausted ones go to `campaign/gaveup.tsv`; `status` recounts from disk.
 - Too few dry dates: `NoDryDataError`, recorded as `nodata` in the ledger and `prep_<id>.json`, not retried.
 - Resume: `flood_mapper.is_fully_processed(id)` skips finished tiles; `run_streaming` skips dates already written or skipped unless `overwrite=True`.
 
