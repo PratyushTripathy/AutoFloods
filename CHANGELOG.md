@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Built-in retry** (`autofloods.retry`): every network call (CMR STAC
+  open and search, OPERA asset signing and burst download, Planetary
+  Computer open and searches, Earth Search footprints for grids) retries
+  transient errors with exponential backoff and jitter (default 4
+  attempts, 5 s base; `OPERASource(retry_attempts=..., retry_base_seconds=...)`,
+  `MPCSource(...)`, `source:` keys in a campaign config, or
+  `AUTOFLOODS_RETRY_ATTEMPTS` / `AUTOFLOODS_RETRY_BASE_SECONDS`). 401/403/404
+  and programming errors fail at once. The campaign driver now logs every
+  rerun of a failed tile-year with its reason (`campaign/retries.tsv`) and
+  pauses `retry_wait` seconds (default 60, `--retry-wait`) before a retry
+  wave.
+
 The IGP-to-AutoFloods alignment: AutoFloods now does directly what the
 edge-flood-crop-impact pipeline did on 105 tiles. The first four items
 change numbers; the Bihar record will be reprocessed.

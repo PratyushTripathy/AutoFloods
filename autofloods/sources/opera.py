@@ -14,6 +14,7 @@ from shapely.ops import unary_union
 
 from .base import STACSource
 from .mpc import MPCSource
+from ..retry import RetryPolicy, is_transient, retry_call
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class OPERASource(STACSource):
     """
 
     def __init__(self, collection=OPERA_RTC_S1_COLLECTION, vv_asset_key="0_VV", vh_asset_key="0_VH",
-                 download_workers=4):
+                 download_workers=4, retry_attempts=None, retry_base_seconds=None):
         """
         Parameters
         ----------
@@ -96,7 +97,13 @@ class OPERASource(STACSource):
                         a differently-structured S3/CMR source reusing
                         this class) names its assets differently, without
                         needing a new subclass.
+        retry_attempts, retry_base_seconds : per-request retry on transient
+                        errors (CMR catalog, search, asset signing, burst
+                        downloads) -- see autofloods.retry. None = the
+                        package defaults (4 attempts, 5 s base, exponential
+                        with jitter). Auth errors are never retried.
         """
+        self.retry = RetryPolicy(retry_attempts, retry_base_seconds)
         self._collection = collection
         self._vv_asset_key = vv_asset_key
         # bounded thread pool for per-burst downloads (network-bound; the
@@ -113,7 +120,10 @@ class OPERASource(STACSource):
         # raised TypeError on every call, undetected for 3+ releases
         # since sources/ had zero test coverage. See CLAUDE.md's Future
         # To-Dos.
-        self._catalog = pystac_client.Client.open(CMR_ASF_STAC_URL)
+        # Retried on transient failures: CMR occasionally answers Client.open
+        # with a non-STAC body ("does not resolve to a STAC object") or 5xx.
+        self._catalog = retry_call(pystac_client.Client.open, CMR_ASF_STAC_URL, policy=self.retry,
+                                   label=f'open CMR STAC {CMR_ASF_STAC_URL}')
 
         self._session = requests.Session()
         # Fail early with setup steps rather than 401/403 later on the first
@@ -134,14 +144,15 @@ class OPERASource(STACSource):
             self.authenticate()
 
         date_range = f'{start_date.strftime("%Y-%m-%dT00:00:00Z")}/{end_date.strftime("%Y-%m-%dT23:59:59Z")}'
-        results = self._catalog.search(
-            collections=[self._collection],
-            intersects=bbox,
-            datetime=date_range,
-        )
+
+        def _search():
+            # search() is lazy; the pages are fetched while iterating, so the
+            # whole listing is materialised inside the retried call.
+            results = self._catalog.search(collections=[self._collection], intersects=bbox, datetime=date_range)
+            return list(results.items())
 
         candidates = [
-            item for item in results.items()
+            item for item in retry_call(_search, policy=self.retry, label=f'CMR search {date_range}')
             if (self._vv_asset_key in item.assets) and (self._vh_asset_key in item.assets)
         ]
 
@@ -293,24 +304,18 @@ class OPERASource(STACSource):
         signed_url = self.sign(href)
         dest = os.path.join(tmp_dir, href.rsplit("/", 1)[-1])
 
-        last_exc = None
-        for attempt in range(1, max_attempts + 1):
-            try:
-                with requests.get(signed_url, stream=True, timeout=120) as r:
-                    r.raise_for_status()
-                    with open(dest, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=4 * 1024 * 1024):
-                            f.write(chunk)
-                return dest
-            except requests.RequestException as exc:
-                last_exc = exc
-                if attempt < max_attempts:
-                    logger.warning(
-                        "Attempt %d/%d to download %s failed (%r); retrying in %ds.",
-                        attempt, max_attempts, href, exc, backoff_seconds,
-                    )
-                    time.sleep(backoff_seconds)
-        raise last_exc
+        def _fetch():
+            with requests.get(signed_url, stream=True, timeout=120) as r:
+                r.raise_for_status()
+                with open(dest, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=4 * 1024 * 1024):
+                        f.write(chunk)
+            return dest
+
+        # Transient errors only (connection/timeout/429/5xx); a 401/403/404
+        # on the signed URL propagates at once instead of being retried.
+        policy = RetryPolicy(max_attempts, backoff_seconds, max_wait=self.retry.max_wait)
+        return retry_call(_fetch, policy=policy, label=f'download {href}')
 
     def _build_vrt(self, paths):
         """Build a VRT mosaic from local file paths (no /vsicurl/)."""
@@ -356,8 +361,7 @@ class OPERASource(STACSource):
         if self._session is None:
             self.authenticate()
 
-        last_exc = None
-        for attempt in range(1, max_attempts + 1):
+        def _resolve():
             response = self._session.get(
                 href,
                 headers={"Range": "bytes=0-0"},
@@ -366,15 +370,17 @@ class OPERASource(STACSource):
                 timeout=(15, 30),
             )
             response.close()
-            try:
-                response.raise_for_status()
-                return response.url
-            except requests.exceptions.HTTPError as exc:
-                last_exc = exc
-                if attempt < max_attempts:
-                    logger.warning(
-                        "Attempt %d/%d to sign %s failed (%r); retrying in %ds.",
-                        attempt, max_attempts, href, exc, backoff_seconds,
-                    )
-                    time.sleep(backoff_seconds)
-        raise last_exc
+            response.raise_for_status()
+            return response.url
+
+        def _transient(exc, attempt):
+            # The first-touch 403 quirk above: allow exactly one retry on 403,
+            # then treat it as the real auth failure it usually is. 401 and
+            # 404 fail at once; network errors and 5xx follow the default rule.
+            code = getattr(getattr(exc, 'response', None), 'status_code', None)
+            if code == 403:
+                return attempt == 1
+            return is_transient(exc)
+
+        policy = RetryPolicy(max_attempts, backoff_seconds, max_wait=self.retry.max_wait)
+        return retry_call(_resolve, policy=policy, label=f'sign {href}', is_transient_fn=_transient)

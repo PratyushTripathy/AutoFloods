@@ -119,11 +119,23 @@ def s2_mgrs_tiles(bbox, stac_url=S2_STAC_URL, datetime="2024-01-01/2024-12-31", 
     `max_items` is reached.
     """
     import pystac_client
-    cat = pystac_client.Client.open(stac_url)
-    search = cat.search(collections=[S2_COLLECTION], bbox=list(bbox), datetime=datetime, limit=limit)
+    from .retry import retry_call
+
+    def _fetch_items():
+        # Catalog open + paged listing in one retried unit (transient
+        # errors only; see autofloods.retry).
+        cat = pystac_client.Client.open(stac_url)
+        search = cat.search(collections=[S2_COLLECTION], bbox=list(bbox), datetime=datetime, limit=limit)
+        out = []
+        for it in search.items():
+            out.append(it)
+            if len(out) > max_items:
+                break
+        return out
+
     tiles = {}
     n = 0
-    for it in search.items():
+    for it in retry_call(_fetch_items, label='Earth Search S2 footprints'):
         n += 1
         if n > max_items:
             break
