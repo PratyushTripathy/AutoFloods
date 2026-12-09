@@ -4,8 +4,8 @@ title: "Earthdata access"
 
 AutoFloods reads NASA OPERA RTC-S1 radar data by default
 (`OPERASource`). Those files are served by NASA's Alaska Satellite
-Facility and need a free **NASA Earthdata Login**. Setting it up takes
-about five minutes and is done once per machine.
+Facility and need a free NASA Earthdata Login. Setting it up takes about
+five minutes and is done once per machine.
 
 ## 1. Create an Earthdata account
 

@@ -21,11 +21,11 @@ with those setup steps if the login or `gdalbuildvrt` is missing, and
 every network call is retried on transient errors (see
 [Retries](earthdata-setup.qmd#retries-on-transient-errors)).
 
-`MPCSource` (Microsoft Planetary Computer) is the opt-in alternative.
-It needs no credentials, but anonymous access carries lower rate limits
-and short-lived access tokens, which can fail on large concurrent runs
-(Microsoft's subscription keys, which formerly raised those limits, are
-no longer obtainable). `MPCSource` runs on the cached pipeline only
+`MPCSource` (Microsoft Planetary Computer) is the opt-in alternative. It
+needs no credentials. Anonymous access has lower rate limits and
+short-lived access tokens, which can fail on large concurrent runs;
+Microsoft's subscription keys, which used to raise those limits, are no
+longer available. `MPCSource` runs on the cached pipeline only
 (`cache_scenes=True`); the streaming pipeline and the campaign driver
 require `OPERASource`.
 

@@ -18,12 +18,12 @@ integers or strings such as MGRS labels.
 
 Two modes:
 
-- **`mode='s2_mgrs'`** (default) -- the exact Sentinel-2 MGRS tile
+- `mode='s2_mgrs'` (default): the exact Sentinel-2 MGRS tile
   footprints covering the area, read from the Element 84 Earth Search
   STAC (network): 100 km MGRS squares plus the Sentinel-2 overlap, 3660 x
   3660 pixels at 30 m, each in its own UTM zone. Recommended with
   `OPERASource` (OPERA RTC-S1 is MGRS-tiled).
-- **`mode='fishnet'`** -- a fixed-size fishnet (`tile_size_km` per side,
+- `mode='fishnet'`: a fixed-size fishnet (`tile_size_km` per side,
   default 100) grown by `overlap_km` on every side (default 2) in the
   area's UTM zone(s), bounds snapped to whole 30 m pixels. No network.
 
@@ -76,10 +76,10 @@ fm = flood_mapper(
 )
 ```
 
-No pre-made grid? Pass `aoi=` instead of `grid_shapefile=`/`grid_id_list=`
-and `flood_mapper` generates one on the fly (see [Grid
-generation](#grid-generation) above) -- `grid_dry_months` is required
-in that case:
+If you have no grid yet, pass `aoi=` instead of
+`grid_shapefile=`/`grid_id_list=` and `flood_mapper` generates one on
+the fly (see [Grid generation](#grid-generation) above).
+`grid_dry_months` is required in that case:
 
 ```python
 fm = flood_mapper(
@@ -94,7 +94,7 @@ fm = flood_mapper(
 ```
 
 **2. Search, build the slope mask, and stream.** The default pipeline
-(`cache_scenes=False`) never caches a scene: for each wet-season date
+(`cache_scenes=False`) never caches a scene. For each wet-season date
 the OPERA bursts are composited straight onto the tile grid, converted
 to dB, classified against a dry-season baseline built the same way
 (Welford mean and standard deviation, one date at a time), slope-masked
@@ -171,11 +171,11 @@ with a `DeprecationWarning` and forwards to `slope_thd=`.
 
 ## Option 2: config file + runner script
 
-`scripts/run_autofloods.py` is a plain script (outside the `autofloods`
-package, so it never needs installing/importing as a module) that reads
-a YAML config and drives the full pipeline for one or more AOI tiles,
-one after the other in one process. It streams by default and takes
-the cached path when `read.cache_scenes: true`.
+`scripts/run_autofloods.py` is a plain script outside the `autofloods`
+package, so it does not need to be installed or imported as a module. It
+reads a YAML config and drives the full pipeline for one or more AOI
+tiles, one after the other in one process. It streams by default and
+takes the cached path when `read.cache_scenes: true`.
 
 ```bash
 python scripts/run_autofloods.py --config examples/bihar_2024_opera_config.yaml
@@ -227,10 +227,11 @@ slope_dir: resources/slope
 
 Each AOI is skipped automatically if it already fully completed for the
 exact same `dry_years`/`wet_duration` in a prior run (see
-`flood_mapper.is_fully_processed`) -- safe to re-run the same config
-after a partial failure without redoing finished tiles. The runner does
-not write the summary or duration rasters; use the campaign driver, or
-call `postprocessing.duration.flood_duration` as in Option 1, for those.
+`flood_mapper.is_fully_processed`), so it is safe to re-run the same
+config after a partial failure without redoing finished tiles. The
+runner does not write the summary or duration rasters; use the campaign
+driver, or call `postprocessing.duration.flood_duration` as in Option 1,
+for those.
 
 ## Option 3: campaign driver
 
@@ -281,27 +282,27 @@ and the post-processing options (`flood_def`, `duration`, `gap_tol`,
 For each AOI, under `output_dir/tile<id>/` (the campaign driver uses
 `<out_root>/<year>/tile<ID>/`):
 
-- `mean_std/` -- the dry-season Z-score baseline (NetCDF).
+- `mean_std/`: the dry-season Z-score baseline (NetCDF).
   `prep_<id>.json` at the tile root records the number of dry-season
   dates found.
-- `slope/` -- the terrain-slope raster (NetCDF), unless `slope_dir`
+- `slope/`: the terrain-slope raster (NetCDF), unless `slope_dir`
   points elsewhere.
-- `flood_raster/floodextent_<tag>_<id>_<date>.tif` -- one classified
+- `flood_raster/floodextent_<tag>_<id>_<date>.tif`: one classified
   flood raster per observed wet-season date (streaming), or per scene
   (cached pipeline). `flood_raster/dates_<id>.csv` lists every date
   with its outcome (written, or skipped for low coverage).
-- `flood_raster/floodextentstacked_<tag>/` -- the per-date rasters
+- `flood_raster/floodextentstacked_<tag>/`: the per-date rasters
   merged into one stack, one band per observed date.
-- `flood_raster/floodvalidscenecount_*.tif` -- the per-pixel count of
+- `flood_raster/floodvalidscenecount_*.tif`: the per-pixel count of
   valid (non-gap) observations, from `generate_number_of_scenes()`.
-- `flood_raster/monthlyadded_<tag>/*_monthly.tif` -- per-month counts
+- `flood_raster/monthlyadded_<tag>/*_monthly.tif`: per-month counts
   of flooded dates, from `monthly_sum()`.
 - Campaign driver only: `summary_<ID>_<year>.tif` (5 bands: valid
   dates, flood dates, share flooded, VV-only and VH-only dates) and
   `duration_<ID>_<year>.tif` (5 bands: flood days x 2, number of
   episodes, longest episode in days, first flood day of year, valid
   dates; nodata 65535).
-- Cached pipeline only: `wet_scenes_cache/` -- one reprojected scene per
+- Cached pipeline only: `wet_scenes_cache/`, one reprojected scene per
   file (NetCDF), a resumable cache that is safe to delete once you are
   done with an AOI (or via `flood_mapper.flush_output()`).
 
@@ -330,12 +331,12 @@ codes, detector, thresholds, slope threshold, baseline `min_n` and
 package version.
 
 `monthlyadded_*.tif` (the `monthly_sum()` output) is different: each
-pixel is a per-month **count** of observed dates on which that pixel's
-class was in `flood_classes` (default `(1,)`, i.e. VV and VH both
-flagged) -- not the class encoding above. Nodata there is `255` (a
-pixel with zero valid observations all month).
-`floodvalidscenecount_*.tif` gives the per-pixel denominator (valid
-observation count) needed to turn that count into a fraction.
+pixel is a per-month count of observed dates on which that pixel's class
+was in `flood_classes` (default `(1,)`, i.e. VV and VH both flagged). It
+is not the class encoding above. Nodata there is `255` (a pixel with
+zero valid observations all month). `floodvalidscenecount_*.tif` gives
+the per-pixel denominator (valid observation count) needed to turn that
+count into a fraction.
 
 ### Merging tiles
 
@@ -353,17 +354,17 @@ tags. Treat it as an example to adapt, not as part of the package API.
 ## Visualizing results
 
 `autofloods.visualize` has quick-look matplotlib plots of the outputs
-above -- useful for a fast sanity check in a notebook without opening
-each raster in GIS software. Every function reads directly from
-`output_dir` on disk (not the `flood_mapper` instance's in-memory
-state), so they work against a completed run's output in a **fresh
-session** -- just construct a `flood_mapper` with the same
-`grid_shapefile`/`dry_years`/`wet_duration`/`output_dir`/`slope_dir`
-the original run used (the same assumption
-`flood_mapper.is_fully_processed` already makes), no pipeline methods
-need to be called first. Each function returns a `matplotlib.figure.Figure`
-(nothing is displayed automatically) -- return it as a notebook cell's
-last expression, or call `fig.savefig(...)`.
+above, for a fast check in a notebook without opening each raster in GIS
+software. Every function reads directly from `output_dir` on disk, not
+from the `flood_mapper` instance's in-memory state, so they work against
+a completed run's output in a fresh session. Construct a `flood_mapper`
+with the same
+`grid_shapefile`/`dry_years`/`wet_duration`/`output_dir`/`slope_dir` the
+original run used (the same assumption `flood_mapper.is_fully_processed`
+already makes); no pipeline methods need to be called first. Each
+function returns a `matplotlib.figure.Figure` and displays nothing on
+its own. Return it as a notebook cell's last expression, or call
+`fig.savefig(...)`.
 
 ```python
 from autofloods import flood_mapper
@@ -400,6 +401,6 @@ were shown or skipped. Each panel is downsampled to
 rendering, so the figure stays small at high scene counts.
 
 `plot_flood_map()` shows the per-pixel flood-day count as a discrete
-4-class scale -- **0**, **1-3**, **4-7**, **8+** -- with one shared
-legend (not a colorbar) labeling all four classes plus masked/no-data,
-easier to read at a glance than a raw count.
+4-class scale (0, 1-3, 4-7, 8+) with one shared legend, not a colorbar,
+labeling all four classes plus masked/no-data. This is easier to read at
+a glance than a raw count.
