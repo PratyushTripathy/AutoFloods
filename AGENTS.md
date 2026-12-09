@@ -4,7 +4,7 @@ One line per item: what it is, where it lives, when to reach for it. Details liv
 
 ## 1. What it does
 
-Maps floods from Sentinel-1 SAR by per-pixel Z-score anomaly against a dry-season VV/VH baseline, one tile at a time, writing a class raster per observation date plus monthly counts and seasonal flood duration.
+Maps floods from Sentinel-1 SAR by per-pixel Z-score anomaly against a dry-season VV/VH baseline, one tile at a time, writing a class raster per observation date plus monthly counts, and optionally seasonal flood duration.
 Scales from one tile to many tiles and years through a campaign driver with on-disk state, automatic reruns and network retries, on a local process pool or Slurm.
 
 ## 2. Entry points
