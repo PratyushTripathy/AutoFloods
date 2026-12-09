@@ -20,7 +20,6 @@ import sys
 
 import yaml
 
-sys.path.append('/home/emlab/projects/current-projects/edge-autofloods/AutoFloods')
 
 from autofloods import flood_mapper
 from autofloods.sources import MPCSource, OPERASource

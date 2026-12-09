@@ -1,7 +1,6 @@
 import sys
 import argparse
 
-sys.path.append('/home/emlab/projects/current-projects/edge-autofloods/AutoFloods')
 
 from autofloods import flood_mapper
 
