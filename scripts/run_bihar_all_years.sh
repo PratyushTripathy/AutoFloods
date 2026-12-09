@@ -9,7 +9,7 @@
 # interactive session -- it just submits/polls, no heavy compute itself.
 set -uo pipefail
 
-BASE=/home/emlab/projects/current-projects/edge-autofloods/AutoFloods
+BASE=.
 CONFIG_DIR=$BASE/scripts/configs/bihar_opera
 LOG_DIR=$BASE/output/bihar_opera_30m/logs
 ORCH_LOG=$LOG_DIR/orchestrator.log

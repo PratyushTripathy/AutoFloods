@@ -38,7 +38,7 @@ from _boundaries import BIHAR_PATH as BIHAR_BOUNDARY_PATH, require_boundaries
 require_boundaries()
 
 OUT_DIR = '/home/emlab/projects/current-projects/edge-autofloods/autofloods-manuscript/figures'
-MOSAIC_DIR = '/home/emlab/projects/current-projects/edge-autofloods/AutoFloods/output/bihar_opera_30m'
+MOSAIC_DIR = './output/bihar_opera_30m'
 YEARS = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025]
 TARGET_RESOLUTION_M = 300  # display resolution; coarsened via mean, not decimation
 PAD_KM = 8  # physical (not degree) padding between the Bihar outline and each panel's frame

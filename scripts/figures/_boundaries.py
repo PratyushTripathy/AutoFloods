@@ -25,7 +25,7 @@ import os
 
 BOUNDARY_DIR = os.environ.get(
     'AUTOFLOODS_BOUNDARY_DIR',
-    '/home/emlab/projects/current-projects/edge-autofloods/AutoFloods/resources/boundaries',
+    './resources/boundaries',
 )
 INDIA_PATH = os.path.join(BOUNDARY_DIR, 'india_outline.gpkg')
 INDIA_STATES_PATH = os.path.join(BOUNDARY_DIR, 'india_states_outline.gpkg')

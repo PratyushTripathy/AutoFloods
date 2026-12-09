@@ -8,7 +8,7 @@ years and all tiles via config instead of hand-edited scripts.
 """
 import os
 
-BASE = '/home/emlab/projects/current-projects/edge-autofloods/AutoFloods'
+BASE = '.'
 CONFIG_DIR = f'{BASE}/scripts/configs/bihar_opera'
 
 # 19 tiles that actually intersect Bihar's boundary. Tiles 323, 328, and 331

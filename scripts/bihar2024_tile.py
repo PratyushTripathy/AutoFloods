@@ -4,7 +4,7 @@ import argparse
 
 from autofloods import flood_mapper
 
-BASE = '/home/emlab/projects/current-projects/edge-autofloods/AutoFloods'
+BASE = '.'
 
 parser = argparse.ArgumentParser()
 parser.add_argument('tile_id', type=int)

@@ -35,7 +35,7 @@ from _boundaries import INDIA_STATES_PATH, BIHAR_PATH, require_boundaries
 require_boundaries()
 
 OUT_DIR = '/home/emlab/projects/current-projects/edge-autofloods/autofloods-manuscript/figures'
-GRID_PATH = '/home/emlab/projects/current-projects/edge-autofloods/AutoFloods/resources/india_utm_fishnet_buffer.gpkg'
+GRID_PATH = './resources/india_utm_fishnet_buffer.gpkg'
 
 ALL_BIHAR_TILE_IDS = [274, 275, 276, 277, 313, 314, 315, 316, 317, 318, 319, 320,
                       321, 322, 323, 324, 325, 326, 328, 329, 330, 331]
