@@ -6,13 +6,15 @@ title: "AutoFloods"
 
 AutoFloods lets you map flooded areas from Sentinel-1 SAR (radar)
 imagery over any region and time period you choose. Give it an area of
-interest and a date range, and it returns a flood extent for every
-scene it finds, plus a monthly count of how often each pixel was
-flooded. The software's focus is on what it takes to run that
-unattended at scale: memory optimization, parallelization,
-end-to-end pipeline orchestration, and, above all, modularity, so that
-a different data source or a different detection algorithm can be
-plugged in without touching the rest of the pipeline.
+interest and a date range, and it returns a flood class raster for
+every observation date, a monthly count of how often each pixel was
+flooded and, per tile and year, the number of days each pixel was
+flooded in the season. The software's focus is on what it takes to run
+that unattended at scale: memory optimization, parallelization,
+end-to-end pipeline orchestration with automatic retries, and, above
+all, modularity, so that a different data source or a different
+detection algorithm can be plugged in without touching the rest of the
+pipeline.
 
 Under the hood, floods are detected by per-pixel Z-score anomaly
 detection: a dry-season VV/VH backscatter baseline (mean and standard
@@ -31,7 +33,8 @@ independent unit rather than one large country- or state-scale mosaic,
 so a run over any number of tiles scales by adding more of the same
 unit of work -- see `flood_mapper` in the
 [API reference](reference/index.qmd) for the per-tile pipeline this
-drives.
+drives, and the campaign driver in [Examples](examples.qmd#option-3-campaign-driver)
+for running many tiles and years.
 
 ## Data sources
 
@@ -39,11 +42,14 @@ AutoFloods reads Sentinel-1 RTC (radiometrically terrain corrected)
 imagery through a pluggable `STACSource` interface, with two
 implementations:
 
-- **`OPERASource`** -- NASA's OPERA RTC-S1 product via ASF/CMR, hosted on
-  AWS. Native 30m resolution. This is the recommended backend and the one
-  the published Bihar record was produced with.
+- **`OPERASource`** (default) -- NASA's OPERA RTC-S1 product via
+  ASF/CMR, hosted on AWS. Native 30 m resolution. Needs a free NASA
+  Earthdata Login, set up once with `autofloods-setup` (see
+  [Earthdata access](earthdata-setup.qmd)). This is the source the
+  streaming pipeline and the campaign driver use.
 - **`MPCSource`** -- Microsoft Planetary Computer, the original backend,
-  and what `flood_mapper` falls back to when no `source=` is given.
+  available as an opt-in on the cached pipeline (`cache_scenes=True`).
+  No credentials needed.
 
 Swap between them (or add a new source) via the `source=` argument to
 `flood_mapper` -- see [Getting Started](getting-started.qmd).
@@ -60,10 +66,10 @@ For contributors working from a local clone:
 pip install -e .
 ```
 
-See `pyproject.toml` for the pinned dependency list. `MPCSource` needs no
-credentials at all; `OPERASource` requires a NASA Earthdata Login entry
-in `~/.netrc`. See [Getting Started](getting-started.qmd#authentication)
-for setup steps.
+See `pyproject.toml` for the pinned dependency list. The default source
+needs a one-time Earthdata Login setup: run `autofloods-setup` after
+installing, or see [Earthdata access](earthdata-setup.qmd) for the
+details. `MPCSource` needs no credentials.
 
 **System dependency for `OPERASource`**: mosaicking uses the GDAL
 command-line tools (`gdalbuildvrt`), which `pip install` does **not**
@@ -81,8 +87,8 @@ conda install -c conda-forge gdal
 
 See [gdal.org/download.html](https://gdal.org/download.html) for other
 platforms. `MPCSource` does not need this. If `gdalbuildvrt` is missing,
-`OPERASource` raises a clear error pointing back here rather than a raw
-`FileNotFoundError`.
+the preflight check that every OPERA run starts with stops with a clear
+message pointing back here rather than a raw `FileNotFoundError`.
 
 ## Citation
 

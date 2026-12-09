@@ -359,14 +359,15 @@ def _years(text):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='autofloods-campaign', description='AutoFloods campaign driver')
     sub = ap.add_subparsers(dest='cmd', required=True)
-    g = sub.add_parser('grid', help='write a tiling GeoPackage')
+    g = sub.add_parser('grid', help='write a tiling GeoPackage (s2_mgrs footprints by default, or a fishnet)')
     g.add_argument('--bbox', nargs=4, type=float, required=True, metavar=('W', 'S', 'E', 'N'))
     g.add_argument('--mode', default='s2_mgrs', choices=['s2_mgrs', 'fishnet', 'mgrs_approx'])
     g.add_argument('--tile-size-km', type=float, default=None); g.add_argument('--overlap-km', type=float, default=2.0)
     g.add_argument('--dry-months', default=None); g.add_argument('--id-from-label', action='store_true')
     g.add_argument('--out', required=True)
     for name in ('run', 'task'):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, help=('run every pending tile-year of a grid x years campaign (local pool by default, --executor slurm)'
+                                        if name == 'run' else 'run one tile-year (what an executor launches)'))
         p.add_argument('--grid', required=True); p.add_argument('--config', required=True); p.add_argument('--out-root', required=True)
         p.add_argument('--id-col', default='ID')
         if name == 'run':

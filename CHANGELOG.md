@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a29 (2026-12-09)
 
 - **Built-in retry** (`autofloods.retry`): every network call (CMR STAC
   open and search, OPERA asset signing and burst download, Planetary
@@ -14,9 +14,11 @@
   pauses `retry_wait` seconds (default 60, `--retry-wait`) before a retry
   wave.
 
-The IGP-to-AutoFloods alignment: AutoFloods now does directly what the
-edge-flood-crop-impact pipeline did on 105 tiles. The first four items
-change numbers; the Bihar record will be reprocessed.
+This release aligns AutoFloods with the pipeline that produced the
+authors' Indo-Gangetic Plain flood record, so the package now does directly
+what that pipeline did. The streaming pipeline, the grid modes, the
+day-resolution windows, the class codes, the burst compositing, the baseline
+minimum and the dB conversion all change results relative to 0.1.0a28.
 
 - **Streaming pipeline** (`flood_mapper.run_streaming`, `autofloods.streaming`):
   dry-season baseline by Welford folding one composite at a time, each wet
@@ -112,6 +114,21 @@ Earlier items of the same alignment:
   `flood_mapper.map_floods` (which now defers to the detector when `vv_thd`
   / `vh_thd` are not given) and in the CLI config loader, which previously
   defaulted to -3. Still user-overridable everywhere.
+- **Z-score baseline and anomaly computed in decibels.** Both sources
+  deliver gamma0 in linear power, which `read_sentinel1_stac` previously
+  passed through `decibel_to_linear`, so the detector operated on
+  10^(gamma0/10). Values are now converted with `linear_to_decibel` (values
+  <= 0 masked), as in the reference implementations; the nodata sentinel is
+  17 dB (was 50 on the old scale) and `OtsuDetector` drops its own log10.
+- Verification scripts under `scripts/verification/` for the Bihar and Assam
+  campaign records: comparison with the authors' pipeline, within-record
+  seam check, campaign timing/storage report, per-year state-wide duration
+  mosaics (first valid tile in sorted order wins) and figures.
+- Docs: homepage overview rewritten around what the user gives and gets
+  back; `OPERASource` listed first; Zenodo badge points at the concept DOI.
+  This release: OPERA default, setup and retry documented; examples page
+  rewritten for the streaming pipeline, the campaign driver, the class
+  codes and tile merging; deprecated grid mode removed from the docs.
 
 ## 0.1.0a28
 

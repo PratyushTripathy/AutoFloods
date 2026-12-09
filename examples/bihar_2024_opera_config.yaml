@@ -35,12 +35,16 @@ detector:
 detection:
   vv_thd: -2.5
   vh_thd: -2.5
-  rel_slope_thd: 20
+  slope_thd: 20                # degrees; pixels at or above this slope are never classified flooded
 
+# The runner streams by default (no per-scene cache). Set read.cache_scenes: true
+# for the cached pipeline (required for source type mpc); the keys below apply
+# to that path only.
 read:
+  cache_scenes: false
   overview_level: null         # ignored by OPERASource (no internal pyramid); set an int for MPC
-  max_workers: 6                # download concurrency (network-bound)
-  reproject_max_workers: null   # null -> (available CPUs - 1); set an int to override
+  max_workers: 6                # download concurrency (network-bound); omit for the default (2)
+  reproject_max_workers: null   # null -> the default (2); set an int to override
 
 slope:
   dem_overview: 0

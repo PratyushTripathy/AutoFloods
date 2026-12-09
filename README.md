@@ -9,6 +9,8 @@ AutoFloods is a Python package for automated flood mapping at scale from Sentine
 
 Both the data source and the flood-detection method are pluggable. `MPCSource` (Microsoft Planetary Computer) and `OPERASource` (NASA OPERA RTC-S1) are interchangeable STAC data backends; `ZScoreDetector` (default) flags anomalies against a dry-season baseline, and `OtsuDetector` classifies each scene against its own histogram with no baseline required. New sources or detectors can be added without changing the rest of the pipeline.
 
+`OPERASource` is the default and needs a free NASA Earthdata Login, stored once per machine with `autofloods-setup`. A run can be driven from Python (`flood_mapper`), from a YAML config (`scripts/run_autofloods.py`), or, for many tiles and years, with the campaign driver (`autofloods-campaign`), which keeps its state on disk, reruns failed tile-years, retries transient network errors, and runs on a local process pool by default or on Slurm. Each tile-year yields per-date flood class rasters, monthly flood counts and a flood-duration raster.
+
 Full documentation, including setup and usage, is available at [autofloods.readthedocs.io](https://autofloods.readthedocs.io/en/latest/).
 
 **Suggested citation**<br/>

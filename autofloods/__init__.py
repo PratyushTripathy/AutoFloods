@@ -94,7 +94,18 @@ class flood_mapper():
     the result into per-date, per-month, and per-scene-count rasters.
 
     Methods are called in this order for a full run (see scripts/
-    run_autofloods.py or scripts/bihar2024_tile.py for a working example):
+    run_autofloods.py or autofloods.campaign.run_tile_year for working
+    examples). Default, the streaming pipeline (cache_scenes=False,
+    OPERASource): no scene is cached, each date is composited onto the
+    tile grid, classified and written as one uint8 class raster:
+
+        get_dry_dates() -> generate_dry_date_ranges() -> get_s1_items('dry')
+        -> get_s1_items('wet') -> prepare_slope() -> run_streaming()
+        -> merge_floods_by_date() -> generate_number_of_scenes() -> monthly_sum()
+
+    Cached pipeline (cache_scenes=True; required for MPCSource): every
+    scene is reprojected once to a NetCDF cache, so map_floods() can be
+    rerun with other thresholds without downloading again:
 
         get_dry_dates() -> generate_dry_date_ranges() -> get_s1_items('dry')
         -> read_scenes('dry') -> generate_mean_std_by_aoi() -> prepare_slope()

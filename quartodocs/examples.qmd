@@ -6,29 +6,26 @@ See Getting Started first for installation and authentication.
 
 ## Grid generation
 
-Both ways of running AutoFloods below need a tiling grid
+Every way of running AutoFloods below needs a tiling grid
 (`grid_shapefile`): a GeoPackage of tile polygons with an `ID` column, a
 `dry_month` column, and either `epsg` plus `left`/`top`/`right`/`bottom`
 bounds (exact tile grid) or a `zone` column (UTM zone, bounds taken from
-the polygon). `autofloods.grid.generate_grid` builds one from a bounding
-box or AOI boundary, or `flood_mapper` generates it on the fly when you
-pass `aoi=` instead of `grid_shapefile=` (Option 1 below). IDs may be
+the polygon). You can supply your own grid with those columns,
+`autofloods.grid.generate_grid` can build one from a bounding box or AOI
+boundary, or `flood_mapper` generates one on the fly when you pass
+`aoi=` instead of `grid_shapefile=` (Option 1 below). IDs may be
 integers or strings such as MGRS labels.
 
-Three modes:
+Two modes:
 
 - **`mode='s2_mgrs'`** (default) -- the exact Sentinel-2 MGRS tile
   footprints covering the area, read from the Element 84 Earth Search
   STAC (network): 100 km MGRS squares plus the Sentinel-2 overlap, 3660 x
-  3660 pixels at 30 m, each in its own UTM zone. This is the tiling the
-  edge-flood-crop-impact record used, and it reproduces that grid's 105
-  Indo-Gangetic Plain tiles with identical bounds. Recommended with
+  3660 pixels at 30 m, each in its own UTM zone. Recommended with
   `OPERASource` (OPERA RTC-S1 is MGRS-tiled).
 - **`mode='fishnet'`** -- a fixed-size fishnet (`tile_size_km` per side,
   default 100) grown by `overlap_km` on every side (default 2) in the
   area's UTM zone(s), bounds snapped to whole 30 m pixels. No network.
-- **`mode='mgrs_approx'`** (deprecated; the old `mode='mgrs'`) -- the
-  previous local approximation of MGRS squares, kept for reproducibility.
 
 ```python
 from autofloods.grid import generate_grid
@@ -54,7 +51,9 @@ and must be set before use. `dry_month` accepts whole months
 `'YYYY/MM'` or `'YYYY/MM/DD'`.
 
 Both hemispheres are supported (see `generate_grid`'s docstring in the
-[API reference](reference/index.qmd)).
+[API reference](reference/index.qmd)). Tiles overlap by design (the
+MGRS overlap, or `overlap_km`), so neighbouring tiles classify their
+shared strip independently; see [Merging tiles](#merging-tiles) below.
 
 ## Option 1: `flood_mapper` directly
 
@@ -67,12 +66,12 @@ from autofloods import flood_mapper
 from autofloods.sources import OPERASource
 
 fm = flood_mapper(
-    grid_shapefile='resources/india_utm_fishnet_buffer.gpkg',  # AOI grid; needs id_col, dry_date_col, zone columns
-    grid_id_list=[321],                   # which AOI IDs from the grid to process
+    grid_shapefile='resources/my_s2_grid.gpkg',   # AOI grid; needs id_col, dry_date_col and epsg+bounds or zone
+    grid_id_list=['45RVK'],               # which AOI IDs from the grid to process
     dry_years=[2024, 2024],               # dry-season years to build the baseline from
     slope_dir='resources/slope/',         # where the terrain-slope mask is cached
-    wet_duration=['2024/07', '2024/10'],  # wet-season date range to classify
-    source=OPERASource(),                 # or MPCSource() (the default)
+    wet_duration=['2024/07/01', '2024/10/31'],  # wet-season window to classify
+    source=OPERASource(),                 # the default; MPCSource() needs cache_scenes=True
     output_dir='output/my_run',           # root dir for all outputs and caches
 )
 ```
@@ -88,119 +87,118 @@ fm = flood_mapper(
     grid_dry_months='04,05',             # required when generating a grid from aoi
     dry_years=[2024, 2024],
     slope_dir='resources/slope/',
-    wet_duration=['2024/07', '2024/10'],
-    source=OPERASource(),                # grid_mode defaults to 'mgrs' for OPERASource
+    wet_duration=['2024/07/01', '2024/10/31'],
+    source=OPERASource(),                # grid_mode defaults to 's2_mgrs' for OPERASource
     output_dir='output/my_run',
 )
 ```
 
-**2. Build the dry-season baseline.** Search for dry-season scenes,
-download them, and fit each AOI's Z-score baseline (mean + standard
-deviation of dry-season backscatter) that wet-season scenes will later
-be compared against.
+**2. Search, build the slope mask, and stream.** The default pipeline
+(`cache_scenes=False`) never caches a scene: for each wet-season date
+the OPERA bursts are composited straight onto the tile grid, converted
+to dB, classified against a dry-season baseline built the same way
+(Welford mean and standard deviation, one date at a time), slope-masked
+and written as one uint8 class raster.
 
 ```python
 fm.get_dry_dates()                    # read each AOI's dry season into self.dry_months
 fm.generate_dry_date_ranges()         # turn dry_months into per-year search date ranges
-fm.get_s1_items(dry_wet='dry')        # STAC-search the source for dry-season scenes
-fm.read_scenes(dry_wet='dry', overview_level=None)  # download + read those scenes
-fm.generate_mean_std_by_aoi()         # fit the dry-season Z-score baseline per AOI
+fm.get_s1_items(dry_wet='dry')        # STAC-search the dry-season dates
+fm.get_s1_items(dry_wet='wet')        # STAC-search the wet-season dates
+fm.prepare_slope(dem_overview=0, buffer=500)  # compute/cache the terrain-slope mask (NASADEM)
+
+outcome = fm.run_streaming(vv_thd=-2.5, vh_thd=-2.5, slope_thd=15,
+                           min_n=3,            # baseline needs >= min_n valid dry dates per pixel
+                           min_coverage=0.01,  # skip a date with < 1 % valid pixels on the tile
+                           min_dry_dates=3)    # a tile with fewer dry dates raises NoDryDataError
 ```
 
-`read_scenes()`'s `max_workers`/`reproject_max_workers` (also accepted
-by `prepare_wet_scenes()` and `generate_mean_std_by_aoi()` below)
-default to a conservative 2 each -- peak memory in the bounded read/
-reproject pipeline is bounded by this concurrency window, and a real
-sweep on a 49-scene tile-year measured 14.35GB peak RSS at (6, 7)
-workers versus 8.42GB at (2, 2), roughly 2x wall-clock for that ~39%
-memory reduction. The conservative default matters more than
-throughput for a first run on an unfamiliar machine; raise both (e.g.
-`max_workers=6, reproject_max_workers=6`) once you know how much
-memory is actually available.
+`run_streaming()` is resumable: a date whose raster already exists, or
+whose row in `flood_raster/dates_<id>.csv` says skipped, is not redone
+unless `overwrite=True`. Pass `per_date_hook=` (see
+`postprocessing.standalone.hook`) to smooth, polygonize or render each
+date's raster as it is written.
 
-**3. Classify wet-season scenes and aggregate.** Prepare the
-terrain-slope mask, then search/read/classify every wet-season scene
-against the baseline, and roll the per-scene results up into per-date
-and per-month outputs.
+**3. Aggregate.** Roll the per-date rasters up into per-date stacks,
+valid-observation counts, monthly counts and a seasonal flood duration.
 
 ```python
-fm.prepare_slope(dem_overview=0, buffer=500)  # compute/cache the terrain-slope mask
-
-fm.prepare_wet_scenes(overview_level=None)  # search, read, reproject wet-season scenes
-fm.map_floods(vv_thd=-2.5, vh_thd=-2.5, slope_thd=15,
-              export_vector=False, export_maps=False)  # classify each scene against the baseline
-fm.merge_floods_by_date(export_raster=True)       # collapse per-scene results into one band per date
+fm.merge_floods_by_date(export_raster=True)       # one band per observed date
 fm.generate_number_of_scenes(export_raster=True)  # per-pixel count of VALID (non-gap) observations
-fm.monthly_sum()                      # aggregate per-date results into per-month flood-day counts
+fm.monthly_sum(flood_classes=(1,))    # per-month count of flooded dates (class 1 = VV and VH)
+
+from autofloods.postprocessing.duration import flood_duration
+from autofloods import streaming
+import datetime as dt, os
+date_paths = {dt.datetime.strptime(streaming.date_of_pass(p), '%Y%m%d').date(): path
+              for p, path in fm.flood_dict['45RVK'].items()}
+start, end = fm.wet_dates[0]
+flood_duration(date_paths, start, end, os.path.join(fm.output_dir, 'duration_45RVK_2024.tif'),
+               flood_classes=(1,), gap_tol=1, min_episode_length=1)
 ```
 
-**Optional: majority-filter (mode) smoothing.** `map_floods(smooth=True,
-smooth_kernel_size=3)` runs each scene's classified raster through
-`postprocessing.smoothen_flood_raster()` right before export -- a
-majority/mode filter (not a mean/Gaussian filter, which wouldn't make
-sense for discrete class values) that removes isolated single-pixel
-speckle misclassifications while preserving real class boundaries.
-NaN data-gap pixels are resolved from valid neighbors where possible,
-and left NaN only where a gap pixel's entire neighborhood is also gap.
-Off by default -- no behavior change unless you opt in:
+### Cached pipeline (`cache_scenes=True`)
+
+The previous pipeline is still available, and is the only one
+`MPCSource` supports: every scene is reprojected once to a NetCDF cache
+under `output_dir/tile<id>/wet_scenes_cache/`, so `map_floods()` can be
+rerun with other `vv_thd`/`vh_thd`/`slope_thd` values without
+downloading or reprojecting anything again.
 
 ```python
-fm.map_floods(vv_thd=-2.5, vh_thd=-2.5, slope_thd=15,
-              smooth=True, smooth_kernel_size=3)
+fm = flood_mapper(..., source=MPCSource(), cache_scenes=True)
+fm.get_dry_dates(); fm.generate_dry_date_ranges(); fm.get_s1_items(dry_wet='dry')
+fm.read_scenes(dry_wet='dry', overview_level=None)   # download + read the dry scenes
+fm.generate_mean_std_by_aoi(min_n=3)                  # fit the dry-season baseline per AOI
+fm.prepare_slope(dem_overview=0, buffer=500)
+fm.prepare_wet_scenes(overview_level=None)            # search, read, reproject, cache wet scenes
+fm.map_floods(vv_thd=-2.5, vh_thd=-2.5, slope_thd=15)  # classify each cached scene
+fm.merge_floods_by_date(export_raster=True)
+fm.generate_number_of_scenes(export_raster=True)
+fm.monthly_sum()
 ```
 
-`prepare_wet_scenes()` reprojects each wet-season scene once and caches
-it to disk (`output_dir/tile<id>/wet_scenes_cache/`) rather than
-keeping every scene in memory -- this is what keeps memory bounded
-regardless of how many wet-season scenes an AOI has, instead of scaling
-with scene count. One consequence worth knowing: **`map_floods()` can
-be called again with different `vv_thd`/`vh_thd`/`slope_thd` values
-without re-running `prepare_wet_scenes()`** -- it just re-reads the same
-cached scenes and overwrites its own classified output, so re-tuning
-thresholds doesn't require re-downloading or re-reprojecting anything.
-
-**Renamed (deprecated, not removed)**: `map_floods()`'s
-`rel_slope_thd` parameter is now `slope_thd` -- the value it's
-compared against is a flat absolute per-pixel slope cutoff in degrees
-(see `preprocessing.compute_slope()`), nothing normalized against a
-neighborhood, percentile, or tile-wide reference, so the `rel_` prefix
-was a leftover misnomer. `rel_slope_thd=` still works -- it emits a
-`DeprecationWarning` and forwards to `slope_thd`, so existing scripts
-and config YAMLs (including every `scripts/configs/bihar_opera/*.yaml`)
-keep working unchanged. New code should use `slope_thd=` directly.
-
-This is the exact method sequence `run_autofloods.py` (Option 2 below)
-drives internally -- see the `flood_mapper` class docstring in the [API
-reference](reference/index.qmd) for what each stage does and what it
-caches to disk.
+`read_scenes()`, `prepare_wet_scenes()` and `generate_mean_std_by_aoi()`
+take `max_workers`/`reproject_max_workers`, which default to a
+conservative 2 each: peak memory in the cached read/reproject pipeline
+is bounded by this concurrency window (a 49-scene tile-year measured
+14.35 GB peak RSS at (6, 7) workers versus 8.42 GB at (2, 2), at roughly
+2x the wall-clock). Raise both once you know how much memory is
+available. `map_floods(smooth=True, smooth_kernel_size=3)` applies a
+majority (mode) filter to each classified scene before export; it is
+off by default. `map_floods()`'s old `rel_slope_thd=` name still works
+with a `DeprecationWarning` and forwards to `slope_thd=`.
 
 ## Option 2: config file + runner script
 
 `scripts/run_autofloods.py` is a plain script (outside the `autofloods`
 package, so it never needs installing/importing as a module) that reads
-a YAML config and drives the full pipeline for one or more AOI tiles.
+a YAML config and drives the full pipeline for one or more AOI tiles,
+one after the other in one process. It streams by default and takes
+the cached path when `read.cache_scenes: true`.
 
 ```bash
-python scripts/run_autofloods.py --config scripts/bihar2024_opera_config.yaml
+python scripts/run_autofloods.py --config examples/bihar_2024_opera_config.yaml
 ```
 
 A minimal config looks like this (see
-`scripts/bihar2024_opera_config.yaml` for the full example this project
-actually runs in production):
+`examples/bihar_2024_opera_config.yaml` for a complete one):
 
 ```yaml
 aoi:
-  grid_shapefile: resources/india_utm_fishnet_buffer.gpkg
-  grid_id_list: [321]        # one or more tile IDs
+  grid_shapefile: resources/my_s2_grid.gpkg
+  grid_id_list: ['45RVK']    # one or more tile IDs
   dry_date_col: dry_month
   id_col: ID
 
 dates:
   dry_years: [2024, 2024]
-  wet_duration: ['2024/07', '2024/10']
+  wet_duration: ['2024/07/01', '2024/10/31']
+  min_dry_dates: 3           # baseline: a pixel needs >= this many valid dry dates
 
 source:
-  type: opera                # mpc | opera
+  type: opera                # opera (default) | mpc (cached path only)
+  download_workers: 4        # parallel burst downloads per date
 
 detector:
   type: zscore
@@ -210,10 +208,14 @@ detection:
   vh_thd: -2.5
   slope_thd: 15
 
+streaming:
+  min_coverage: 0.01         # skip a date with < 1 % valid pixels on the tile
+
 read:
+  cache_scenes: false        # true = cached pipeline; the keys below apply to it only
   overview_level: null       # int for MPC (e.g. 0); ignored by OPERASource
-  max_workers: 2              # omit for the default (2); raise once you know available RAM
-  reproject_max_workers: 2    # omit for the default (2); see the concurrency note above
+  max_workers: 2
+  reproject_max_workers: 2
 
 slope:
   dem_overview: 0
@@ -226,56 +228,127 @@ slope_dir: resources/slope
 Each AOI is skipped automatically if it already fully completed for the
 exact same `dry_years`/`wet_duration` in a prior run (see
 `flood_mapper.is_fully_processed`) -- safe to re-run the same config
-after a partial failure without redoing finished tiles.
+after a partial failure without redoing finished tiles. The runner does
+not write the summary or duration rasters; use the campaign driver, or
+call `postprocessing.duration.flood_duration` as in Option 1, for those.
+
+## Option 3: campaign driver
+
+`autofloods-campaign` (or `autofloods.campaign.Campaign` from Python)
+runs every tile of a grid for every year you ask for. Its state is
+derived from files on disk, so it can be stopped and restarted at any
+time: a tile-year is `done` when its outputs exist, `nodata` when the
+dry season had too few dates, and `pending` otherwise. Failed tile-years
+are rerun automatically, up to `--max-tries` (default 4) with a
+`--retry-wait` pause (default 60 s, growing per retry wave); each rerun
+is logged with the reason of the previous failure and written to
+`campaign/retries.tsv`, and tile-years that still fail are listed in
+`campaign/gaveup.tsv`. Network calls inside each task are retried as
+well (see [Retries](earthdata-setup.qmd#retries-on-transient-errors)).
+
+```bash
+autofloods-campaign grid --bbox 85.0 25.0 86.0 26.0 --dry-months 04,05 --id-from-label --out grid.gpkg
+autofloods-campaign run  --grid grid.gpkg --years 2019-2020 --config examples/campaign_config.yaml --out-root output/campaign
+autofloods-campaign run  ... --executor slurm --partition <name> --throttle 20   # one Slurm array per wave
+autofloods-campaign status --grid grid.gpkg --years 2019-2020 --out-root output/campaign
+```
+
+The default executor is a local process pool (`--max-workers`, default
+4). With `--executor slurm` each wave of pending tile-years is one
+Slurm job array (`--throttle`, `--partition`, `--cpus`, `--mem`,
+`--time`); the core package never imports Slurm, and the same
+`autofloods-campaign task` entry point runs inside each array element.
+From Python:
+
+```python
+from autofloods.campaign import Campaign
+
+c = Campaign('grid.gpkg', years=[2019, 2020], config='examples/campaign_config.yaml',
+             out_root='output/campaign', max_tries=4, retry_wait=60)
+c.run(executor='local', max_workers=4)
+# c.run(executor='slurm', partition='<name>', throttle=20, cpus=8, mem='32G', time_limit='04:00:00')
+```
+
+`examples/campaign_config.yaml` documents every config key: source and
+detector, thresholds, the wet window (`MM/DD-MM/DD`, applied to each
+year) and dry-season offset, `min_n`/`min_dry_dates`, `min_coverage`,
+and the post-processing options (`flood_def`, `duration`, `gap_tol`,
+`min_episode_length`, `smooth`, `polygonize`, `render`). A shared
+`slope_dir` lets all years of a tile reuse one slope raster.
 
 ## Output
 
-For each AOI, under `output_dir/tile<id>/`:
+For each AOI, under `output_dir/tile<id>/` (the campaign driver uses
+`<out_root>/<year>/tile<ID>/`):
 
 - `mean_std/` -- the dry-season Z-score baseline (NetCDF).
-- `wet_scenes_cache/` -- one reprojected wet-season scene per file
-  (NetCDF), written by `prepare_wet_scenes()`. This is a persistent,
-  resumable cache: re-running `prepare_wet_scenes()` (in this run or a
-  later one) skips re-reading/re-reprojecting any scene whose cache
-  file already exists, and `map_floods()` reads from here rather than
-  keeping every scene in memory -- see the note on re-running
-  `map_floods()` with different thresholds, above. Not a final
-  deliverable; safe to delete once you're done with an AOI (or via
-  `flood_mapper.flush_output()`).
-- `flood_raster/floodextent_<tag>_<id>_<scene-suffix>.tif` -- one
-  classified flood raster per wet-season scene, written by
-  `map_floods()` (always, as of 0.1.0a19 -- see the breaking-change
-  note above).
-- `flood_raster/floodextentstacked_<tag>/` -- one classified flood raster
-  per observed wet-season date.
-- `flood_raster/monthlyadded_<tag>/` -- per-month flood-day-count
-  rasters, the final deliverable most downstream analysis uses.
+  `prep_<id>.json` at the tile root records the number of dry-season
+  dates found.
+- `slope/` -- the terrain-slope raster (NetCDF), unless `slope_dir`
+  points elsewhere.
+- `flood_raster/floodextent_<tag>_<id>_<date>.tif` -- one classified
+  flood raster per observed wet-season date (streaming), or per scene
+  (cached pipeline). `flood_raster/dates_<id>.csv` lists every date
+  with its outcome (written, or skipped for low coverage).
+- `flood_raster/floodextentstacked_<tag>/` -- the per-date rasters
+  merged into one stack, one band per observed date.
+- `flood_raster/floodvalidscenecount_*.tif` -- the per-pixel count of
+  valid (non-gap) observations, from `generate_number_of_scenes()`.
+- `flood_raster/monthlyadded_<tag>/*_monthly.tif` -- per-month counts
+  of flooded dates, from `monthly_sum()`.
+- Campaign driver only: `summary_<ID>_<year>.tif` (5 bands: valid
+  dates, flood dates, share flooded, VV-only and VH-only dates) and
+  `duration_<ID>_<year>.tif` (5 bands: flood days x 2, number of
+  episodes, longest episode in days, first flood day of year, valid
+  dates; nodata 65535).
+- Cached pipeline only: `wet_scenes_cache/` -- one reprojected scene per
+  file (NetCDF), a resumable cache that is safe to delete once you are
+  done with an AOI (or via `flood_mapper.flush_output()`).
 
 All GeoTIFF output is written as Cloud Optimized GeoTIFF (tiled,
-DEFLATE-compressed, with overviews); the wet-season scene cache is
-plain NetCDF.
+DEFLATE-compressed, with overviews); baselines, slope and the scene
+cache are NetCDF.
 
 ### Pixel-value encoding
 
 Every classified flood raster (`floodextent_*.tif` and
-`floodextentstacked_*.tif`) uses the same encoding, from
-`FloodDetector.detect`/`ZScoreDetector.detect`:
+`floodextentstacked_*.tif`) uses the encoding defined once in
+`autofloods.detectors.base` and shared by every detector and consumer:
 
 | Value | Meaning |
 |---|---|
-| `0` | Not flooded (also used for slope-masked-out pixels -- steep terrain is forced to `0`, not `NaN`) |
-| `1` | VH band only flagged anomalous (low-confidence flood) |
-| `2` | VV band only flagged anomalous (low-confidence flood) |
-| `3` | Both VV and VH flagged anomalous (high-confidence flood) |
-| `NaN` | Data gap -- a missing/invalid observation in either band at that pixel, not classified at all |
+| `0` | Neither band flagged (also used for slope-masked pixels: steep terrain is forced to `0`, not nodata) |
+| `1` | VV and VH both flagged: the flood definition |
+| `2` | VV flagged only (low confidence) |
+| `3` | VH flagged only (low confidence) |
+| `255` | No valid observation (NaN in memory, 255 on disk) |
+
+Where two scenes of the same date overlap, the class with the stronger
+flood evidence wins per pixel (both > single band > neither; nodata
+never beats a valid value). The class rasters carry tags recording the
+codes, detector, thresholds, slope threshold, baseline `min_n` and
+package version.
 
 `monthlyadded_*.tif` (the `monthly_sum()` output) is different: each
-pixel is a per-month **count** of how many observed dates that pixel
-was high-confidence flooded (class `3`) -- not the 0-3 encoding above.
-Nodata there is `255` (a pixel with zero valid observations all
-month), not `NaN`. `generate_number_of_scenes(export_raster=True)`'s
-`floodvalidscenecount_*.tif` gives the per-pixel denominator (valid,
-non-gap observation count) needed to turn that count into a fraction.
+pixel is a per-month **count** of observed dates on which that pixel's
+class was in `flood_classes` (default `(1,)`, i.e. VV and VH both
+flagged) -- not the class encoding above. Nodata there is `255` (a
+pixel with zero valid observations all month).
+`floodvalidscenecount_*.tif` gives the per-pixel denominator (valid
+observation count) needed to turn that count into a fraction.
+
+### Merging tiles
+
+The package writes every output per tile and does not merge tiles:
+neighbouring tiles overlap, each tile has its own baseline and date
+list, and tiles may sit in different UTM zones. To build one raster for
+a whole region, mosaic the per-tile files yourself. The repository
+includes `scripts/verification/duration_state_mosaic.py`, which
+mosaics a campaign's `duration_<ID>_<year>.tif` files onto a 30 m grid
+in the grid's dominant UTM zone, clipped to a boundary polygon, with
+the rule *first valid tile wins, tiles in sorted order* where tiles
+overlap, and writes one COG per year with the rule recorded in its
+tags. Treat it as an example to adapt, not as part of the package API.
 
 ## Visualizing results
 
@@ -298,50 +371,35 @@ from autofloods.sources import OPERASource
 from autofloods import visualize
 
 fm = flood_mapper(
-    grid_shapefile='resources/india_utm_fishnet_buffer.gpkg',
-    grid_id_list=[321],
+    grid_shapefile='resources/my_s2_grid.gpkg',
+    grid_id_list=['45RVK'],
     dry_years=[2024, 2024],
     slope_dir='resources/slope/',
-    wet_duration=['2024/07', '2024/10'],
+    wet_duration=['2024/07/01', '2024/10/31'],
     source=OPERASource(),
     output_dir='output/my_run',
 )
 
-visualize.plot_baseline(fm, 321)        # dry-season VV/VH mean+std, 2x2 grid
-visualize.plot_terrain(fm, 321)         # terrain slope (degrees)
-visualize.plot_scenes_and_floods(fm, 321, max_scenes=20)  # RGB scenes over their flood classifications
-visualize.plot_flood_map(fm, 321)       # every month's flood-day count, or month='202408' for one
+visualize.plot_baseline(fm, '45RVK')        # dry-season VV/VH mean+std, 2x2 grid
+visualize.plot_terrain(fm, '45RVK')         # terrain slope (degrees)
+visualize.plot_scenes_and_floods(fm, '45RVK', max_scenes=20)  # RGB scenes over their flood classifications
+visualize.plot_flood_map(fm, '45RVK')       # every month's flood-day count, or month='202408' for one
 ```
 
-`plot_scenes_and_floods()` is the most complex layout, so here's what
-it actually produces: each wet-season scene gets one column, with an
-RGB composite (R=VV, G=VH, B=the VV/VH log-ratio, all converted to dB
-and percentile-stretched for display) directly above that same scene's
-flood classification, and the scene's date as that column's title
-(shown once, above the RGB panel only). Up to 6 scenes share one row;
-an AOI with more than 6 scenes wraps into additional row-pairs
-underneath -- e.g. 11 scenes renders as two row-pairs, the first with 6
-columns fully populated (RGB row + flood row), the second with only 5
-of its 6 columns populated and the unused 6th column blank in both
-rows. The flood-classification panels all share one fixed color scale
-(not-flooded / VH-only / VV-only / high-confidence flood / masked-no-data)
-with a single legend below the whole figure, so panels are directly
-comparable at a glance -- flip between two dates and a color change
-means a real change in flood state, not a rescaled color map. Pass
-`max_scenes` to cap how many (chronologically earliest) scenes are
-rendered; the figure's title reports how many were shown and, if any
-were skipped (either by the cap or because that scene has no matching
-flood raster on disk yet), how many and why. Each panel is downsampled
-(block-mean for the RGB composite, a decimated nearest-neighbor read
-straight from disk for the flood raster) to `thumbnail_max_size`
-(default 400px on the longer side) before rendering -- a panel here is
-only ever a couple hundred pixels on screen, so feeding it real
-~3500x3500 tile-resolution data would otherwise retain multiple
-gigabytes for the whole life of the returned figure at high scene
-counts, for no visual benefit.
+`plot_scenes_and_floods()` gives each wet-season scene one column: an
+RGB composite (R=VV, G=VH, B=the VV/VH log-ratio, in dB,
+percentile-stretched for display) above that scene's flood
+classification, with the date as the column title. Up to 6 scenes share
+one row; more wrap into additional row-pairs. The classification panels
+share one fixed colour scale (not flooded / flood, VV and VH / VV-only /
+VH-only / masked or no data) with a single legend, so a colour change
+between two dates means a real change in flood state. `max_scenes` caps
+how many (earliest) scenes are rendered, and the title reports how many
+were shown or skipped. Each panel is downsampled to
+`thumbnail_max_size` (default 400 px on the longer side) before
+rendering, so the figure stays small at high scene counts.
 
 `plot_flood_map()` shows the per-pixel flood-day count as a discrete
-4-class scale -- **0**, **1-3**, **4-7**, **8+** -- rather than a
-continuous numeric color scale, with one shared legend (not a
-colorbar) labeling all four classes plus masked/no-data, easier to
-read at a glance than a raw count.
+4-class scale -- **0**, **1-3**, **4-7**, **8+** -- with one shared
+legend (not a colorbar) labeling all four classes plus masked/no-data,
+easier to read at a glance than a raw count.

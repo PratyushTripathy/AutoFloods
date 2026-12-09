@@ -6,55 +6,40 @@ See [Overview](index.qmd#installation) for installation instructions.
 
 ## Authentication
 
-`OPERASource` is the default source. It needs a free NASA Earthdata
-Login, set up once per machine with `autofloods-setup`; the
-[Earthdata access](earthdata-setup.qmd) page walks through it. Every
-OPERA run starts with a preflight check that stops with the setup steps
-if the login or `gdalbuildvrt` is missing.
+`OPERASource` (NASA OPERA RTC-S1) is the default data source. It needs
+a free NASA Earthdata Login, stored once per machine:
 
-Credentials depend on which `STACSource` you use, and only one is needed:
+```bash
+autofloods-setup          # interactive; writes the ~/.netrc entry
+autofloods-setup --check  # verify a machine without changing anything
+```
 
-- **`MPCSource`** needs no credentials -- Planetary Computer data is
-  anonymously accessible. Anonymous access carries lower rate limits and
-  shorter-lived access tokens, though, which can cause failures on large
-  concurrent runs, and Microsoft's subscription keys, which formerly
-  raised those limits, are no longer obtainable since the developer
-  portal that issued them was retired.
-- **`OPERASource`** (NASA OPERA RTC-S1 via ASF/CMR) requires a NASA
-  Earthdata Login. Create a free account at
-  [urs.earthdata.nasa.gov](https://urs.earthdata.nasa.gov), then set up
-  a `~/.netrc` entry for it. The recommended way is the built-in helper:
-  ```python
-  from autofloods.authenticate import setup_earthdata_login
+The [Earthdata access](earthdata-setup.qmd) page walks through the
+account, the helper, scripted setups and the `gdalbuildvrt` system
+dependency. Every OPERA run starts with a preflight check that stops
+with those setup steps if the login or `gdalbuildvrt` is missing, and
+every network call is retried on transient errors (see
+[Retries](earthdata-setup.qmd#retries-on-transient-errors)).
 
-  setup_earthdata_login()
-  ```
-  For scripted or non-interactive setup, pass credentials directly
-  instead of prompting (e.g. from an environment variable or secrets
-  manager):
-  ```python
-  setup_earthdata_login(username=my_username, password=my_password)
-  ```
-  You can also set up `~/.netrc` by hand:
-  ```
-  machine urs.earthdata.nasa.gov
-    login your-username
-    password your-password
-  ```
-  ```bash
-  chmod 600 ~/.netrc
-  ```
-
-  `OPERASource` also requires the GDAL command-line tools
-  (`gdalbuildvrt`) to be installed separately -- see
-  [Installation](index.qmd#installation) for the `apt-get`/`conda`
-  commands.
+`MPCSource` (Microsoft Planetary Computer) is the opt-in alternative.
+It needs no credentials, but anonymous access carries lower rate limits
+and short-lived access tokens, which can fail on large concurrent runs
+(Microsoft's subscription keys, which formerly raised those limits, are
+no longer obtainable). `MPCSource` runs on the cached pipeline only
+(`cache_scenes=True`); the streaming pipeline and the campaign driver
+require `OPERASource`.
 
 ## Running AutoFloods
 
-There are two ways to run AutoFloods: the `flood_mapper` class directly
-in a notebook/script (more control), or a config file + the runner
-script (fastest way to launch a real job, no code to write). Both use
-the same underlying pipeline and produce the same output. See
-[Examples](examples.qmd) for grid generation and full walkthroughs of
-both.
+There are three ways to run AutoFloods, all on the same pipeline:
+
+- the `flood_mapper` class in a notebook or script (most control);
+- a YAML config plus `scripts/run_autofloods.py` (one or more tiles,
+  one process, no code to write);
+- the campaign driver, `autofloods-campaign` or
+  `autofloods.campaign.Campaign`, for many tiles and years with
+  file-derived state, automatic reruns of failed tile-years, and a
+  local process pool (default) or Slurm arrays.
+
+See [Examples](examples.qmd) for grid generation and full walkthroughs
+of all three.

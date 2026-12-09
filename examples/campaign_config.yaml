@@ -14,6 +14,8 @@
 source:
   type: opera            # opera (OPERA RTC-S1 via CMR-STAC, needs ~/.netrc Earthdata login) | mpc (cached path only)
   download_workers: 4    # parallel burst downloads per date
+  # retry_attempts: 4     # per-request retry on transient network errors (default 4 attempts, 5 s base, doubling)
+  # retry_base_seconds: 5
 
 detector:
   type: zscore           # zscore | otsu
