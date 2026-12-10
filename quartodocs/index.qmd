@@ -100,6 +100,11 @@ If you use this package (or part of it), please cite:
 > *Natural Hazards*, 114(2), 1341-1363.
 > <https://doi.org/10.1007/s11069-022-05428-2>
 
+> Agrawal, A., & Tripathy, P. (2026). Global Flood Mapper v2: open-access
+> flood mapping and exposure assessment with Sentinel-1 SAR.
+> *Natural Hazards*, 122(24), 741.
+> <https://doi.org/10.1007/s11069-026-08511-0>
+
 > Tripathy, P., Malladi, T., Balakrishnan, K., & Parath, N. (n.d.).
 > *AutoFloods: A Python package for automated flood mapping at scale
 > using Sentinel-1 SAR* [Manuscript in preparation].
@@ -108,4 +113,4 @@ If you use this package (or part of it), please cite:
 
 Department of Geography, University of California, Santa Barbara.
 
-Funded by NASA FINESST (Award #80NSSC25K0392).
+This work was supported by National Aeronautics and Space Administration (NASA) under Grant No. 80NSSC25K0392 issued through their Future Investigators in NASA Earth and Space Science and Technology (FINESST) program.

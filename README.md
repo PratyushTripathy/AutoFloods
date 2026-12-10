@@ -20,6 +20,8 @@ The algorithm of this flood mapping workflow is an extension of our previous wor
 
 Tripathy, P., & Malladi, T. (2022). Global Flood Mapper: a novel Google Earth Engine application for rapid flood mapping using Sentinel-1 SAR. _Natural Hazards_, 114(2), 1341-1363. https://doi.org/10.1007/s11069-022-05428-2<br/>
 
+Agrawal, A., & Tripathy, P. (2026). Global Flood Mapper v2: open-access flood mapping and exposure assessment with Sentinel-1 SAR. _Natural Hazards_, 122(24), 741. https://doi.org/10.1007/s11069-026-08511-0<br/>
+
 Tripathy, P., Malladi, T., Balakrishnan, K., & Parath, N. (n.d.). _AutoFloods: A Python package for automated flood mapping at scale using Sentinel-1 SAR_ [Manuscript in preparation].
 
 **Affiliation**<br/>
