@@ -4,6 +4,26 @@ title: "Examples"
 
 See Getting Started first for installation and authentication.
 
+## How it works
+
+Floods are detected by per-pixel Z-score anomaly detection. A dry-season
+VV/VH backscatter baseline (mean and standard deviation, in decibels) is
+fit for every pixel, and a wet-season scene is flagged flooded wherever
+its backscatter drops well below that baseline. A terrain-slope mask
+suppresses false positives on steep ground. The algorithm is the one
+behind Global Flood Mapper; its details and validation are in [Tripathy
+and Malladi (2022)](https://doi.org/10.1007/s11069-022-05428-2). You can
+also use your own flood detection algorithm in its place, through the
+same `FloodDetector` interface the built-in detector uses.
+
+The workflow is tiled. Each AOI is processed as its own independent unit
+instead of as one large country- or state-scale mosaic, so a run over
+more tiles only adds more of the same unit of work. See `flood_mapper`
+in the [API reference](reference/index.qmd) for the per-tile pipeline,
+and the campaign driver in
+[Examples](examples.qmd#option-3-campaign-driver) for running many tiles
+and years.
+
 ## Grid generation
 
 Every way of running AutoFloods below needs a tiling grid

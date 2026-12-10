@@ -4,38 +4,20 @@ title: "AutoFloods"
 
 ## Overview
 
-AutoFloods lets you map flooded areas from Sentinel-1 SAR (radar)
-imagery over any region and time period you choose. Give it an area of
-interest and a date range, and it returns a flood class raster for every
-observation date, a monthly count of how often each pixel was flooded
-and, per tile and year, the number of days each pixel was flooded in the
-season. The software focuses on what it takes to run that unattended at
-scale: memory use, parallel processing, pipeline orchestration with
-automatic retries, and modularity. A different data source or a
-different detection algorithm can be plugged in without touching the
-rest of the pipeline.
+AutoFloods maps flooded areas from Sentinel-1 SAR imagery for any region
+and time period. For each tile and year it returns a flood class raster
+for every observation date, monthly flood counts, and the number of days
+each pixel was flooded in the season.
 
-AutoFloods is built for large-scale processing: the same code runs a
-single tile in a notebook or scales to many tiles and years, on your own
-machine or as Slurm jobs, which it supports natively.
+The same code runs a single tile in a notebook or many tiles and years
+on your own machine or as Slurm jobs, with automatic retries. Data
+sources and detection algorithms are modular, so you can plug in your
+own.
 
-Floods are detected by per-pixel Z-score anomaly detection. A dry-season
-VV/VH backscatter baseline (mean and standard deviation, in decibels) is
-fit for every pixel, and a wet-season scene is flagged flooded wherever
-its backscatter drops well below that baseline. A terrain-slope mask
-suppresses false positives on steep ground. The algorithm is the one
-behind Global Flood Mapper; its details and validation are in [Tripathy
-and Malladi (2022)](https://doi.org/10.1007/s11069-022-05428-2). You can
-also use your own flood detection algorithm in its place, through the
-same `FloodDetector` interface the built-in detector uses.
-
-The workflow is tiled. Each AOI is processed as its own independent unit
-instead of as one large country- or state-scale mosaic, so a run over
-more tiles only adds more of the same unit of work. See `flood_mapper`
-in the [API reference](reference/index.qmd) for the per-tile pipeline,
-and the campaign driver in
-[Examples](examples.qmd#option-3-campaign-driver) for running many tiles
-and years.
+To install and set up, see [Getting Started](getting-started.qmd). For
+the detection method, tiling and running many tiles and years, see
+[Examples](examples.qmd). Function details are in the
+[API reference](reference/index.qmd).
 
 ## Data sources
 
