@@ -25,7 +25,7 @@ Agrawal, A., & Tripathy, P. (2026). Global Flood Mapper v2: open-access flood ma
 Tripathy, P., Malladi, T., Balakrishnan, K., & Parath, N. (n.d.). _AutoFloods: A Python package for automated flood mapping at scale using Sentinel-1 SAR_ [Manuscript in preparation].
 
 **Affiliation**<br/>
-University of California, Santa Barbara, United States.
+Department of Geography, University of California, Santa Barbara.
 
 **Funding**<br/>
-Pratyush Tripathy was supported by a NASA FINESST award (80NSSC25K0392) for this work.
+This work was supported by National Aeronautics and Space Administration (NASA) under Grant No. 80NSSC25K0392 issued through their Future Investigators in NASA Earth and Space Science and Technology (FINESST) program.
