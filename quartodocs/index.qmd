@@ -19,6 +19,10 @@ the detection method, tiling and running many tiles and years, see
 [Examples](examples.qmd). Function details are in the
 [API reference](reference/index.qmd).
 
+For AI agents, we have put together a comprehensive entry point,
+[AGENTS.md](https://github.com/PratyushTripathy/AutoFloods/blob/main/AGENTS.md),
+that gives full context of the package.
+
 ## Data sources
 
 AutoFloods reads Sentinel-1 RTC (radiometrically terrain corrected)
