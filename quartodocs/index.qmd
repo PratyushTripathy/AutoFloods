@@ -4,24 +4,24 @@ title: "AutoFloods"
 
 ## Overview
 
-AutoFloods maps flooded areas from Sentinel-1 SAR imagery for any region
-and time period. For each tile and year it returns a flood class raster
-for every observation date, monthly flood counts, and the number of days
-each pixel was flooded in the season.
+AutoFloods is built to automate flood mapping using Sentinel-1 SAR data
+for large scale processing. The modules in the package are built to
+maximize leveraging parallel processing using Slurm on high-performance
+machines, but can also run easily on interactive environments.
 
-The same code runs a single tile in a notebook or many tiles and years
-on your own machine or as Slurm jobs, with automatic retries. Data
-sources and detection algorithms are modular, so you can plug in your
-own.
+The package comes with NASA OPERA RTC-S1 as its default data source and
+Z-score and Otsu as its flood detection methods. Both parts are modular,
+so users can add their own data source or flood mapping algorithm.
 
-To install and set up, see [Getting Started](getting-started.qmd). For
-the detection method, tiling and running many tiles and years, see
-[Examples](examples.qmd). Function details are in the
-[API reference](reference/index.qmd).
+It returns a flood map for every observation date and monthly flood
+counts, and provides post-processing steps to compute the number of days
+each pixel was flooded during a chosen period. Please refer to the
+documentation for [installation](getting-started.qmd),
+[examples](examples.qmd) and the [API reference](reference/index.qmd).
 
-For AI agents, we have put together a comprehensive entry point,
-[AGENTS.md](https://github.com/PratyushTripathy/AutoFloods/blob/main/AGENTS.md),
-that gives full context of the package.
+For AI agents,
+[AGENTS.md](https://github.com/PratyushTripathy/AutoFloods/blob/main/AGENTS.md)
+is a comprehensive entry point that gives full context of the package.
 
 ## Data sources
 
